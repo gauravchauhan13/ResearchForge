@@ -20,6 +20,17 @@ Create, list and open projects through Next.js and FastAPI. Each project records
 
 Both limits accept decimals. Leave either field blank for **No limit**. API clients can omit that field or send JSON `null`. These values record targets for future evaluation.
 
+## Research documents
+
+Open a saved project, choose one PDF and click **Upload PDF**. Each upload accepts up to **8 MiB (8,388,608 bytes)** to keep local processing manageable. Repeat to add another paper. Reloading the page lists the project's documents newest first.
+
+- `POST /projects/{project_id}/documents` accepts one multipart field named `file`. Use a nonempty, unencrypted PDF with a `.pdf` extension. The API checks the file size, header and readability before saving.
+- `GET /projects/{project_id}/documents` returns each document's ID, project ID, filename, page count and status. The browser uses the same paths with an `/api` prefix through Next.js.
+
+FastAPI uses `pypdf` to extract embedded text during the request. The status is `ready` when at least one page has text or `no_text` when none does. Scans can be saved, but there is no OCR. Blank pages keep their page numbers. Complex layouts may produce text in a different reading order.
+
+On startup, FastAPI creates the `documents` and `document_pages` tables if missing. Each upload stores the original PDF bytes and metadata in `documents` and one text row per page, numbered from 1, in `document_pages`. Both writes commit together in the local SQLite database. Rejected uploads leave no document. The size limit applies to the uploaded file, not its decompressed contents. Use trusted local PDFs.
+
 ## SQLite migration
 
 Start FastAPI from the repository root to use the existing `researchforge.db`. On startup, `migrate_projects()` in `apps/api/main.py` creates the projects table if needed, checks `PRAGMA table_info(projects)`, and adds only missing constraint columns with `ALTER TABLE` in one transaction. No manual migration command is needed.

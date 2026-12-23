@@ -1,9 +1,12 @@
 import sqlite3
 from contextlib import closing
+from io import BytesIO
 
 import pytest
 from fastapi.testclient import TestClient
-from apps.api.main import app
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+from apps.api.main import MAX_PDF_BYTES, app
 
 
 @pytest.fixture
@@ -87,3 +90,97 @@ def test_missing_project(client, project_id):
     response = client.get(f"/projects/{project_id}")
     assert response.status_code == 404
     assert response.json() == {"detail": "Project not found"}
+
+
+def create_project(client, name="Research"):
+    response = client.post("/projects", json={"name": name, "goal": "Read papers", "target_device": "CPU"})
+    assert response.status_code == 201
+    return response.json()["id"]
+
+
+def make_pdf(*lines):
+    writer = PdfWriter()
+    font = DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/Type1"),
+        NameObject("/BaseFont"): NameObject("/Helvetica"),
+    })
+    for line in lines:
+        page = writer.add_blank_page(width=300, height=200)
+        if line:
+            page["/Resources"][NameObject("/Font")] = DictionaryObject({NameObject("/F1"): font})
+            stream = DecodedStreamObject()
+            stream.set_data(f"BT /F1 12 Tf 20 100 Td ({line}) Tj ET".encode())
+            page.replace_contents(stream)
+    output = BytesIO()
+    writer.write(output)
+    return output.getvalue()
+
+
+def test_upload_and_reload(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    pdf = make_pdf("Abstract", "", "Results")
+    with TestClient(app) as client:
+        project = create_project(client)
+        url = f"/projects/{project}/documents"
+        response = client.post(url, files={"file": ("paper.pdf", pdf, "application/pdf")})
+        assert response.status_code == 201
+        key = response.json()["id"]
+        expected = {"id": key, "project_id": project, "filename": "paper.pdf",
+                    "page_count": 3, "status": "ready"}
+        assert response.json() == expected
+
+    with TestClient(app) as client:
+        assert client.get(url).json() == [expected]
+    with closing(sqlite3.connect("researchforge.db")) as db:
+        assert db.execute("SELECT pdf FROM documents WHERE id=?", (key,)).fetchone() == (pdf,)
+        rows = db.execute(
+            "SELECT page_number, text FROM document_pages WHERE document_id=? ORDER BY page_number",
+            (key,),
+        )
+        assert [(n, text.strip()) for n, text in rows] == [(1, "Abstract"), (2, ""), (3, "Results")]
+
+
+def test_document_isolation(client):
+    first = f"/projects/{create_project(client, 'First')}/documents"
+    second = f"/projects/{create_project(client, 'Second')}/documents"
+    files = {"file": ("scan.PDF", make_pdf(""), "application/pdf")}
+    a = client.post(first, files=files).json()
+    assert a["status"] == "no_text"
+    assert client.get(second).json() == []
+    b = client.post(second, files=files).json()
+    assert a["id"] != b["id"]
+    assert client.get(first).json() == [a]
+    assert client.get(second).json() == [b]
+
+
+def test_missing_document_project(client):
+    url = "/projects/42/documents"
+    assert client.get(url).status_code == 404
+    response = client.post(url, files={"file": ("paper.pdf", make_pdf("Test"))})
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Project not found"
+
+
+@pytest.mark.parametrize("filename,content,code,message", [
+    ("paper.txt", b"hello", 415, "PDF"),
+    ("fake.pdf", b"hello", 415, "PDF"),
+    ("empty.pdf", b"", 400, "empty"),
+    ("broken.pdf", b"%PDF-1.4\ninvalid", 422, "Cannot read"),
+    ("big.pdf", None, 413, "8 MiB"),
+])
+def test_invalid_document(client, filename, content, code, message):
+    url = f"/projects/{create_project(client)}/documents"
+    if content is None:
+        content = b"%PDF-" + bytes(MAX_PDF_BYTES - 4)
+    response = client.post(url, files={"file": (filename, content, "application/pdf")})
+    assert response.status_code == code
+    assert message in response.json()["detail"]
+    assert client.get(url).json() == []
+
+
+def test_multiple_files_rejected(client):
+    url = f"/projects/{create_project(client)}/documents"
+    response = client.post(url, files=[("file", ("a.pdf", make_pdf("Test")))] * 2)
+    assert response.status_code == 400
+    assert client.get(url).json() == []

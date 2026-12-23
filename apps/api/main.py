@@ -1,13 +1,17 @@
 import sqlite3
 from contextlib import asynccontextmanager, closing
+from io import BytesIO
+from pathlib import PureWindowsPath
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
+from pypdf import PdfReader
 
 
 def connect():
     db = sqlite3.connect("researchforge.db")
     db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys = ON")
     return db
 
 
@@ -26,6 +30,21 @@ def migrate_projects():
             db.execute("ALTER TABLE projects ADD COLUMN max_latency_ms REAL CHECK (max_latency_ms > 0)")
         if "max_model_size_mb" not in columns:
             db.execute("ALTER TABLE projects ADD COLUMN max_model_size_mb REAL CHECK (max_model_size_mb > 0)")
+        db.execute("""CREATE TABLE IF NOT EXISTS documents (
+            id INTEGER PRIMARY KEY,
+            project_id INTEGER NOT NULL REFERENCES projects(id),
+            filename TEXT NOT NULL,
+            page_count INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            pdf BLOB NOT NULL
+        )""")
+        db.execute("CREATE INDEX IF NOT EXISTS documents_by_project ON documents(project_id)")
+        db.execute("""CREATE TABLE IF NOT EXISTS document_pages (
+            document_id INTEGER NOT NULL REFERENCES documents(id),
+            page_number INTEGER NOT NULL,
+            text TEXT NOT NULL,
+            PRIMARY KEY (document_id, page_number)
+        )""")
 
 
 @asynccontextmanager
@@ -81,3 +100,63 @@ def get_project(project_id: int):
     if row is None:
         raise HTTPException(status_code=404, detail="Project not found")
     return dict(row)
+
+
+MAX_PDF_BYTES = 8 * 1024 * 1024
+DOCUMENT_FIELDS = "id, project_id, filename, page_count, status"
+
+
+def extract_pages(content: bytes) -> list[str]:
+    try:
+        reader = PdfReader(BytesIO(content))
+        if reader.is_encrypted:
+            raise HTTPException(422, "Encrypted PDFs are not supported.")
+        if not len(reader.pages):
+            raise HTTPException(422, "The PDF has no pages.")
+        return [page.extract_text() or "" for page in reader.pages]
+    except HTTPException:
+        raise
+    except Exception as exc:
+        # Malformed PDF objects can also raise built-in exceptions during extraction.
+        raise HTTPException(422, "Cannot read this PDF. Check that it is not damaged.") from exc
+
+
+@app.post("/projects/{project_id}/documents", status_code=201)
+def upload_document(project_id: int, file: list[UploadFile] = File(...)):
+    get_project(project_id)
+    if len(file) != 1:
+        raise HTTPException(400, "Upload one PDF at a time.")
+    upload = file[0]
+    filename = PureWindowsPath(upload.filename or "").name
+    content = upload.file.read(MAX_PDF_BYTES + 1)
+    if not content:
+        raise HTTPException(400, "The uploaded file is empty.")
+    if len(content) > MAX_PDF_BYTES:
+        raise HTTPException(413, "The PDF exceeds the 8 MiB limit.")
+    if not filename.lower().endswith(".pdf") or not content.startswith(b"%PDF-"):
+        raise HTTPException(415, "Choose a PDF file with a .pdf extension.")
+
+    pages = extract_pages(content)
+    status = "ready" if any(text.strip() for text in pages) else "no_text"
+    with closing(connect()) as db, db:
+        document = db.execute(
+            f"""INSERT INTO documents(project_id, filename, page_count, status, pdf)
+                VALUES (?, ?, ?, ?, ?) RETURNING {DOCUMENT_FIELDS}""",
+            (project_id, filename, len(pages), status, content),
+        ).fetchone()
+        db.executemany(
+            "INSERT INTO document_pages(document_id, page_number, text) VALUES (?, ?, ?)",
+            ((document["id"], number, text) for number, text in enumerate(pages, 1)),
+        )
+        return dict(document)
+
+
+@app.get("/projects/{project_id}/documents")
+def list_documents(project_id: int):
+    get_project(project_id)
+    with closing(connect()) as db:
+        rows = db.execute(
+            f"SELECT {DOCUMENT_FIELDS} FROM documents WHERE project_id = ? ORDER BY id DESC",
+            (project_id,),
+        )
+        return [dict(row) for row in rows]

@@ -13,6 +13,9 @@ a{color:inherit}
 .project-card:is(:hover,:focus-visible) h3{text-decoration:underline}
 .project-detail{overflow-wrap:anywhere}
 .project-detail article{white-space:pre-wrap}
+.project-detail form{margin-bottom:48px}
+.document{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 20px;border-top:1px solid #d7ded7;margin-top:18px;padding-top:16px}
+.document span{font-size:14px;color:#47655e}
 .limits{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr));column-gap:14px}
 .constraints{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:20px 0 0;padding-top:16px;border-top:1px solid #d7ded7;font-size:14px}
 .constraints dt{color:#47655e}
