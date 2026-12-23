@@ -63,22 +63,26 @@ async def retrieve(database, project_id, question):
     return pages
 
 
-def request_selection(question, pages):
+def request_structured(instructions, payload, response_type):
     endpoint = os.getenv("RESEARCH_LLM_URL")
     model = os.getenv("RESEARCH_LLM_MODEL")
     if not endpoint or not model:
         return None
     key = os.getenv("RESEARCH_LLM_KEY")
-    sources = [{"source": i, "text": p["text"]} for i, p in enumerate(pages, 1)]
     response = httpx.post(
         endpoint, timeout=15, headers={"Authorization": f"Bearer {key}"} if key else {},
         json={"model": model, "messages": [
-            {"role": "system", "content": INSTRUCTIONS},
-            {"role": "user", "content": json.dumps({"question": question, "sources": sources})},
+            {"role": "system", "content": instructions},
+            {"role": "user", "content": json.dumps(payload)},
         ]},
     )
     response.raise_for_status()
-    return Response.model_validate_json(response.json()["choices"][0]["message"]["content"])
+    return response_type.model_validate_json(response.json()["choices"][0]["message"]["content"])
+
+
+def request_selection(question, pages):
+    sources = [{"source": i, "text": p["text"]} for i, p in enumerate(pages, 1)]
+    return request_structured(INSTRUCTIONS, {"question": question, "sources": sources}, Response)
 
 
 def answer_question(database, project_id, question):

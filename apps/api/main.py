@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pypdf import PdfReader
 
 from .answers import answer_question
+from .planning import create_run
 from .research import WORD, search_pages
 
 DATABASE = "researchforge.db"
@@ -60,6 +61,12 @@ def migrate_projects():
             status TEXT NOT NULL
         )""")
         db.execute("CREATE INDEX IF NOT EXISTS answers_by_project ON research_answers(project_id)")
+        db.execute("""CREATE TABLE IF NOT EXISTS research_plans (
+            id INTEGER PRIMARY KEY,
+            project_id INTEGER NOT NULL REFERENCES projects(id),
+            run_json TEXT NOT NULL
+        )""")
+        db.execute("CREATE INDEX IF NOT EXISTS plans_by_project ON research_plans(project_id)")
 
 
 @asynccontextmanager
@@ -214,3 +221,21 @@ def answer_history(project_id: int):
                WHERE project_id = ? ORDER BY id DESC""", (project_id,),
         )
         return [dict(row, citations=json.loads(row["citations"])) for row in rows]
+
+
+@app.post("/projects/{project_id}/research/plans", status_code=201)
+def plan_research(project_id: int):
+    run = create_run(DATABASE, get_project(project_id))
+    with closing(connect()) as db, db:
+        cursor = db.execute("INSERT INTO research_plans(project_id, run_json) VALUES (?, ?)",
+                            (project_id, run.model_dump_json()))
+        return {"id": cursor.lastrowid, **run.model_dump()}
+
+
+@app.get("/projects/{project_id}/research/plans")
+def plan_history(project_id: int):
+    get_project(project_id)
+    with closing(connect()) as db:
+        rows = db.execute("SELECT id, run_json FROM research_plans WHERE project_id = ? ORDER BY id DESC",
+                          (project_id,))
+        return [{"id": row["id"], **json.loads(row["run_json"])} for row in rows]

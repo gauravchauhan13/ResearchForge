@@ -65,6 +65,36 @@ FastAPI creates `research_answers` on startup. `POST /projects/{project_id}/rese
 
 Run `.\.venv\Scripts\python.exe -m pytest apps\api apps\research_mcp` to test the workflow using temporary databases, synthetic PDFs and fake provider responses. No model, paid service or API key is required.
 
+## Create a research plan
+
+Use the same FastAPI environment variables as **Ask your PDFs** and restart the API after updating the code. On the project detail page choose **Create research plan**. Each click requests a new proposal based on the current goal, device and limits. The newest saved request opens first. Expand older entries to see their traces.
+
+1. **Research** searches the project's PDFs using the first 200 characters of words from the goal. The existing local MCP client reads up to three matching pages. The model receives up to 3,000 characters per page plus the project settings. Only use a provider allowed to see that material.
+2. **Planner** proposes a baseline, a candidate, a metric, a validation strategy and the device and limits for evaluation. The only allowed document claims are short direct quotations linked to numbered sources. The provider receives untrusted PDF text as data and has no tools.
+3. **Critic** checks the two model names differ, the device and numeric limits match the project exactly, and every quotation appears in its cited passage. Unset limits must remain unset. The application supplies filenames and page numbers from MCP.
+4. If the Critic finds problems, the Planner gets the draft, feedback and same evidence for **one revision**. Another failed check ends the run with `needs_review`. The UI withholds unverified claims. No model training, file uploads, cloud operations or changes to project data occur.
+
+The provider must return a JSON object containing `plan` in the chat response. For example, if source 1 contains the quoted sentence and the device and limits match the project, a valid response could be
+
+```json
+{
+  "plan": {
+    "baseline": "MobileNet",
+    "candidate": "EfficientNet",
+    "metric": "F1",
+    "validation": "grouped",
+    "target_device": "Pixel 8",
+    "max_latency_ms": 40,
+    "max_model_size_mb": 12.5,
+    "claims": [{"source": 1, "quote": "Road damage detection used MobileNet."}]
+  }
+}
+```
+
+The provider can return `{"plan":null}` for insufficient support. Missing configuration, no matching text, retrieval failures and provider errors produce saved statuses. Configure the provider or supply relevant documents and request another plan to retry. Malformed responses stop the run. The Critic verifies quotations and constraints but cannot establish scientific validity, relevance, model availability or actual device performance.
+
+`POST /projects/{project_id}/research/plans` takes no body and returns the completed request. `GET` on the same path returns that project's history. The only workflow write is a row in `research_plans` containing the request snapshot, latest draft if available, evidence references, final critique, status and step trace. FastAPI creates the table on startup. Runs are synchronous and saved at completion, so an interrupted process cannot resume an unfinished run.
+
 ## SQLite migration
 
 Start FastAPI from the repository root to use the existing `researchforge.db`. On startup, `migrate_projects()` in `apps/api/main.py` creates the projects table if needed, checks `PRAGMA table_info(projects)`, and adds only missing constraint columns with `ALTER TABLE` in one transaction. No manual migration command is needed.

@@ -5,7 +5,15 @@ header{display:flex;justify-content:space-between;align-items:center;padding:26p
 b{font-size:21px}small{font:12px monospace;letter-spacing:1px}
 h1{font:clamp(48px,7vw,82px) Georgia;margin:40px 0}
 section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:6%;padding-bottom:80px;align-items:start}
-form,article{background:white;border:1px solid #d7ded7;border-radius:16px;padding:26px;overflow-wrap:anywhere}
+form,article,.plans{background:white;border:1px solid #d7ded7;border-radius:16px;padding:26px;overflow-wrap:anywhere}
+.plans{margin-bottom:16px}
+.plans>p:not([role]),.plans cite{font-size:14px;color:#47655e}
+.plans details{border-top:1px solid #d7ded7;margin-top:16px;padding-top:16px}
+.plans summary{cursor:pointer;font-weight:600}
+.plans h3{margin-top:20px}
+.plans ol{padding-left:22px}
+.plans blockquote{margin:12px 0;border-left:3px solid #36937c;padding-left:14px}
+.plans cite{display:block;margin-top:4px}
 article{margin-bottom:16px;border-left:5px solid #36937c}
 a{color:inherit}
 .project-card{display:block;text-decoration:none;border-radius:16px}
