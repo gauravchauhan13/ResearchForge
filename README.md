@@ -314,3 +314,62 @@ Run the stdio integration test against a temporary database with synthetic PDFs 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest apps\research_mcp -q
 ```
+
+### 7. Run the local Dataset MCP server
+
+Install the project requirements and start FastAPI once to initialize SQLite. Save datasets on the project page, then run the Dataset MCP server independently in Windows PowerShell.
+
+```powershell
+Set-Location E:\ResearchForge
+.\.venv\Scripts\python.exe -m apps.dataset_mcp.server
+```
+
+The official Python MCP SDK listens on standard input and writes responses to standard output. A manually launched server waits for a client. Use Ctrl+C to stop it. The server opens the working directory's `researchforge.db` in read-only mode and selects saved metadata and summaries only. It exposes no archive contents, file operations, uploads, deletion, splitting, training or network tools.
+
+| Tool | Structured result |
+| --- | --- |
+| `list_project_datasets(project_id)` | A `datasets` list, newest first. Each record contains `version`, `dataset_type`, `filename` and `summary`. |
+| `get_dataset_report(project_id, version)` | One matching record in the same format. |
+| `compare_dataset_versions(project_id, first_version, second_version)` | Both versions' identifiers, filenames and types, plus `counts`, `class_distribution` and `not_comparable`. |
+
+Use a positive integer project ID and the full 64-digit hexadecimal SHA-256 versions from the listing. The short version displayed in the UI is insufficient. An unknown project produces a tool error. A version from another project produces the same error as an absent version. Local clients can choose any project ID, so use trusted clients only.
+
+Each numeric comparison reports `first`, `second` and `delta` (second minus first). Total images include corrupt files. Duplicate copies are already included in valid totals. Within a type, classes match by exact name. Absent classes contribute zero and are marked added or removed. Classification compares valid and corrupt images per folder. Detection compares boxes per class and shows both class IDs to reveal changes in label order.
+
+Across types, only total, valid, corrupt and duplicate image counts are compared. Classification folders and declared detection classes have different meanings. The server returns a null class distribution and lists the excluded fields with reasons in `not_comparable`. Summaries cannot identify which images changed, detect overlap between versions or assess annotation quality.
+
+#### Dataset client example
+
+Run this in PowerShell from the repository root. The client starts its own server. Change `project_id` to the project number from the URL.
+
+```powershell
+@'
+import asyncio
+import sys
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+async def run():
+    project_id = 1
+    params = StdioServerParameters(command=sys.executable, args=["-m", "apps.dataset_mcp.server"])
+    async with stdio_client(params) as streams, ClientSession(*streams) as client:
+        await client.initialize()
+        async def call(name, **args):
+            reply = await client.call_tool(name, {"project_id": project_id, **args})
+            if reply.isError:
+                raise ValueError(reply.content[0].text)
+            return reply.structuredContent
+
+        datasets = (await call("list_project_datasets"))["datasets"]
+        print(len(datasets), "saved versions")
+        if datasets:
+            print(await call("get_dataset_report", version=datasets[0]["version"]))
+        if len(datasets) >= 2:
+            print(await call("compare_dataset_versions",
+                             first_version=datasets[1]["version"], second_version=datasets[0]["version"]))
+
+asyncio.run(run())
+'@ | .\.venv\Scripts\python.exe -X utf8 -
+```
+
+Run the integration test with `.\.venv\Scripts\python.exe -m pytest apps\dataset_mcp -q`. It uses a temporary database and checks that the database bytes are unchanged after the stdio session.
