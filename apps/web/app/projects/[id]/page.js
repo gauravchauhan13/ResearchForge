@@ -2,6 +2,7 @@
 import Link from 'next/link'
 import ProjectConstraints from '../../ProjectConstraints'
 import Documents from './Documents'
+import Datasets from './Datasets'
 import ResearchAnswers from './ResearchAnswers'
 import ResearchPlans from './ResearchPlans'
 import {use, useEffect, useState} from 'react'
@@ -38,6 +39,7 @@ export default function ProjectPage({params}){
         <h2>Research goal</h2>{project.goal}
         <ProjectConstraints project={project}/>
       </article>
+      <Datasets key={`datasets-${project.id}`} projectId={project.id}/>
       <ResearchPlans key={`plans-${project.id}`} projectId={project.id}/>
       <ResearchAnswers key={`answers-${project.id}`} projectId={project.id}/>
       <Documents key={project.id} projectId={project.id}/>

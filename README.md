@@ -20,6 +20,42 @@ Create, list and open projects through Next.js and FastAPI. Each project records
 
 Both limits accept decimals. Leave either field blank for **No limit**. API clients can omit that field or send JSON `null`. These values record targets for future evaluation.
 
+## Inspect an image classification dataset
+
+Install the updated Python requirements (including Pillow) and restart FastAPI and Next.js. Open a project, choose a ZIP under **Image datasets** and select **Inspect and save dataset**. Inspection runs during the request. Reload the project to see saved versions, newest first.
+
+Put each class folder directly at the archive root. Each image path has exactly two components, such as `cats/01.jpg`. An example ZIP contains these entries.
+
+```text
+cats/01.jpg
+cats/02.png
+dogs/01.jpeg
+dogs/02.jpg
+```
+
+On Windows, if `E:\Samples` contains just the two class folders, create the ZIP in PowerShell with
+
+```powershell
+Compress-Archive -Path E:\Samples\cats,E:\Samples\dogs -DestinationPath E:\Samples.zip
+```
+
+Use static JPEG or PNG files with matching extensions. Keep class capitalization consistent. Omit wrapper folders, split subfolders, metadata files, links and hidden system files. Use standard stored or deflated ZIP entries without encryption. The API checks every entry before decoding images. It rejects unsafe paths, duplicate paths ignoring case, unsupported extensions, empty archives and empty class folders. It reads members in memory without extracting paths to disk.
+
+| Limit | Maximum |
+| --- | --- |
+| ZIPs per request | 1 |
+| Original ZIP size | 8 MiB |
+| Total expanded file size | 32 MiB |
+| ZIP entries including explicit folders | 512 |
+| Pixels per image | 16 million |
+| Combined pixels | 128 million |
+
+Pillow checks image structure and decodes the pixels. Unreadable files with supported image extensions count as corrupt. A damaged ZIP fails the whole request. The class table shows valid and corrupt counts separately. Valid totals include duplicates. For each SHA-256 hash of valid image file bytes, every copy after the first counts as one duplicate, even across classes. Re-encoded images with different bytes do not match. Inspection leaves all files unchanged.
+
+`POST /projects/{project_id}/datasets` takes the ZIP in the multipart `file` field. FastAPI saves the original ZIP bytes, filename, summary and full SHA-256 archive version together in the local SQLite `datasets` table. The table is created at startup. Re-uploading the exact ZIP to the same project returns HTTP 409. Repacking can change the version even if the pictures are identical. `GET /projects/{project_id}/datasets` returns project summaries without archive bytes. The page displays the first 12 version characters.
+
+Each saved version uses local disk space. This feature is for small samples and does not train models, export data or contact Kaggle.
+
 ## Research documents
 
 Open a saved project, choose one PDF and click **Upload PDF**. Each upload accepts up to **8 MiB (8,388,608 bytes)** to keep local processing manageable. Repeat to add another paper. Reloading the page lists the project's documents newest first.

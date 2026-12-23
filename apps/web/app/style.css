@@ -8,8 +8,13 @@ section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%
 form,article,.plans{background:white;border:1px solid #d7ded7;border-radius:16px;padding:26px;overflow-wrap:anywhere}
 .plans{margin-bottom:16px}
 .plans>p:not([role]),.plans cite{font-size:14px;color:#47655e}
-.plans details{border-top:1px solid #d7ded7;margin-top:16px;padding-top:16px}
-.plans summary{cursor:pointer;font-weight:600}
+.plans details,.datasets details{border-top:1px solid #d7ded7;margin-top:16px;padding-top:16px}
+.plans summary,.datasets summary{cursor:pointer;font-weight:600}
+.project-detail .datasets{margin-bottom:16px}
+.datasets table{width:100%;border-collapse:collapse;font-size:14px}
+.datasets th,.datasets td{padding:8px;text-align:right;border-bottom:1px solid #d7ded7}
+.datasets th:first-child{text-align:left}
+.datasets p:not([role]){font-size:14px;color:#47655e}
 .plans h3{margin-top:20px}
 .plans ol{padding-left:22px}
 .plans blockquote{margin:12px 0;border-left:3px solid #36937c;padding-left:14px}

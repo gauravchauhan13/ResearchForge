@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pypdf import PdfReader
 
 from .answers import answer_question
+from .datasets import MAX_UPLOAD, inspect_archive
 from .planning import create_run
 from .research import WORD, search_pages
 
@@ -67,6 +68,15 @@ def migrate_projects():
             run_json TEXT NOT NULL
         )""")
         db.execute("CREATE INDEX IF NOT EXISTS plans_by_project ON research_plans(project_id)")
+        db.execute("""CREATE TABLE IF NOT EXISTS datasets (
+            id INTEGER PRIMARY KEY,
+            project_id INTEGER NOT NULL REFERENCES projects(id),
+            filename TEXT NOT NULL,
+            version TEXT NOT NULL,
+            summary_json TEXT NOT NULL,
+            archive BLOB NOT NULL,
+            UNIQUE(project_id, version)
+        )""")
 
 
 @asynccontextmanager
@@ -122,6 +132,45 @@ def get_project(project_id: int):
     if row is None:
         raise HTTPException(status_code=404, detail="Project not found")
     return dict(row)
+
+
+@app.post("/projects/{project_id}/datasets", status_code=201)
+def upload_dataset(project_id: int, file: list[UploadFile] = File(...)):
+    get_project(project_id)
+    if len(file) != 1:
+        raise HTTPException(400, "Upload one dataset ZIP at a time.")
+    upload = file[0]
+    filename = PureWindowsPath(upload.filename or "").name
+    if not filename.lower().endswith(".zip"):
+        raise HTTPException(415, "Choose a .zip archive.")
+    content = upload.file.read(MAX_UPLOAD + 1)
+    if not content:
+        raise HTTPException(400, "The ZIP file is empty.")
+    if len(content) > MAX_UPLOAD:
+        raise HTTPException(413, "The ZIP exceeds the 8 MiB upload limit.")
+    summary = inspect_archive(content)
+    version = summary.pop("version")
+    with closing(connect()) as db, db:
+        cursor = db.execute(
+            """INSERT INTO datasets(project_id, filename, version, summary_json, archive)
+               VALUES (?, ?, ?, ?, ?) ON CONFLICT(project_id, version) DO NOTHING""",
+            (project_id, filename, version, json.dumps(summary), content),
+        )
+        if not cursor.rowcount:
+            raise HTTPException(409, "This exact dataset ZIP is already saved in this project.")
+        return {"id": cursor.lastrowid, "filename": filename, "version": version, **summary}
+
+
+@app.get("/projects/{project_id}/datasets")
+def list_datasets(project_id: int):
+    get_project(project_id)
+    with closing(connect()) as db:
+        rows = db.execute(
+            "SELECT id, filename, version, summary_json FROM datasets WHERE project_id = ? ORDER BY id DESC",
+            (project_id,),
+        )
+        return [{"id": row["id"], "filename": row["filename"], "version": row["version"],
+                 **json.loads(row["summary_json"])} for row in rows]
 
 
 MAX_PDF_BYTES = 8 * 1024 * 1024
