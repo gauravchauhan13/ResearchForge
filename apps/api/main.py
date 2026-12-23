@@ -9,9 +9,11 @@ from pypdf import PdfReader
 
 from .research import search_pages
 
+DATABASE = "researchforge.db"
+
 
 def connect():
-    db = sqlite3.connect("researchforge.db")
+    db = sqlite3.connect(DATABASE)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys = ON")
     return db
@@ -72,7 +74,7 @@ PROJECT_FIELDS = "id, name, goal, target_device, max_latency_ms, max_model_size_
 
 @app.post("/projects", status_code=201)
 def create(project: ProjectInput):
-    with connect() as db:
+    with closing(connect()) as db, db:
         cursor = db.execute(
             f"""INSERT INTO projects(name, goal, target_device, max_latency_ms, max_model_size_mb)
                 VALUES (:name, :goal, :target_device, :max_latency_ms, :max_model_size_mb)
@@ -84,7 +86,7 @@ def create(project: ProjectInput):
 
 @app.get("/projects")
 def projects():
-    with connect() as db:
+    with closing(connect()) as db:
         rows = db.execute(
             f"SELECT {PROJECT_FIELDS} FROM projects ORDER BY id DESC"
         ).fetchall()
@@ -95,7 +97,7 @@ def projects():
 def get_project(project_id: int):
     if not -(2**63) <= project_id < 2**63:
         raise HTTPException(status_code=404, detail="Project not found")
-    with connect() as db:
+    with closing(connect()) as db:
         row = db.execute(
             f"SELECT {PROJECT_FIELDS} FROM projects WHERE id = ?", (project_id,)
         ).fetchone()

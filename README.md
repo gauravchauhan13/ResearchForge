@@ -99,3 +99,28 @@ To verify the Next.js production build:
 ```powershell
 pnpm --dir apps\web build
 ```
+
+### 5. Evaluate retrieval
+
+From `E:\ResearchForge` in PowerShell, run the following after installing the Python dependencies. Neither server needs to be running.
+
+```powershell
+.\.venv\Scripts\python.exe -m apps.api.evaluate
+```
+
+The command creates a fresh temporary folder and selects `evaluation.sqlite3` before FastAPI starts. It generates two synthetic three-page PDFs in memory, uploads them through the in-process API, then queries the same search endpoint as the project page. It removes the temporary database on exit and never opens `researchforge.db`. The fixture text and labels live in `apps/api/evaluate.py`.
+
+| Query | Expected evidence | Purpose |
+| --- | --- | --- |
+| `throughput` | notes.pdf, p. 3 | Single matching page |
+| `battery` | results.pdf, p. 2 | Measurements vs. a test schedule |
+| `latency budget` | results.pdf, p. 1 | Approved limit vs. a template repeating both terms |
+| `volcano` | No results | Check for false positives |
+
+Each answerable query has exactly one relevant page. Its rank is the first 1-based position matching both the unique fixture filename and PDF page number. A missing page contributes zero to both metrics.
+
+- **Recall@5** is the number of answerable queries whose labeled page appears at ranks 1 through 5 divided by all answerable queries.
+- **Mean reciprocal rank (MRR)** averages `1 / rank` over all answerable queries, including zeros for misses. It uses the full returned list, currently capped at 20 pages. A hit at rank 6 contributes 1/6 to MRR and zero to Recall@5.
+- **No-match checks** pass only for an empty result list. They have no relevant page and are excluded from both averages.
+
+The harness prints per-query outcomes and rounds aggregate scores to four decimal places. This small regression check exercises extraction and ranking. It does not measure performance on real research collections.
