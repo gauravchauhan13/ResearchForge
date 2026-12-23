@@ -94,6 +94,27 @@ Send the multipart field `dataset_type` as `classification` or `detection`. Omit
 
 Each saved version uses local disk space. This feature is for small samples and does not train models, export data or contact Kaggle.
 
+### Prepare a RoadGuard pilot from RDD2022 India
+
+Use the [official India-only archive](https://bigdatacup.s3.ap-northeast-1.amazonaws.com/2022/CRDDC2022/RDD2022/Country_Specific_Data_CRDDC2022/RDD2022_India.zip) listed by the [RDD2022 authors](https://github.com/sekilab/RoadDamageDetector#dataset). Keep the original ZIP outside Git. The converter works offline and expects the India ZIP with `train/images/India_######.jpg` and `train/annotations/xmls/India_######.xml` under a common optional wrapper. Supply an authorized local copy if the public link is unavailable. The unlabelled challenge test images are never used.
+
+From PowerShell in `E:\ResearchForge`, with the project virtual environment installed, put `RDD2022_India.zip` in `E:\ResearchForgeData\RDD2022-India`. The following command fetches only the audit CSV if missing, then converts the local archive.
+
+```powershell
+$dir = 'E:\ResearchForgeData\RDD2022-India'
+$manifest = Join-Path $dir 'P23_RDD2022_INDIA_AUDIT_MANIFEST.csv'
+if (!(Test-Path -LiteralPath $manifest)) {
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/gauravchauhan13/RoadGuard-Project23/e116d633ebda77add63dba0755975c9e09362771/data/manifests/P23_RDD2022_INDIA_AUDIT_MANIFEST.csv' -OutFile $manifest
+}
+.\.venv\Scripts\python.exe -m apps.api.rdd_pilot --archive "$dir\RDD2022_India.zip" --manifest $manifest --output "$dir\roadguard-pilot.zip"
+```
+
+The CLI pins the raw [audit manifest](https://github.com/gauravchauhan13/RoadGuard-Project23/blob/e116d633ebda77add63dba0755975c9e09362771/data/manifests/P23_RDD2022_INDIA_AUDIT_MANIFEST.csv) by SHA-256. Keep its original bytes. Following the [RoadGuard audit](https://github.com/gauravchauhan13/RoadGuard-Project23/blob/e116d633ebda77add63dba0755975c9e09362771/docs/PHASE8A_DATA_QUALITY_REPORT.md), only historical train rows with quarantine explicitly false qualify. Rank by SHA-256 of `42:<sample_id>`. Pick ten distinct positives per class, rarest class first, then ten additional positives and ten genuinely empty images. The four IDs in order are D00, D10, D20, D40. All target boxes on each chosen image are retained. Ignore D44, D01, D43, D11 and D50 and exclude non-target-only images. The documented D0w0 correction applies only to India_006389, which remains quarantined.
+
+The tool checks for every audited training pair in the ZIP index and reads only selected pairs for conversion. It compares decoded JPEG dimensions and XML object counts with the manifest. It validates box edges without clipping, normalizes endpoints to ten decimal places, then calculates centers and sizes. It checks the resulting ZIP against ResearchForge upload limits and rejects corrupt or duplicate images. The archive hash records the supplied bytes and does not authenticate the source.
+
+Upload **only** `roadguard-pilot.zip` as **Object detection (YOLO)**. Keep `roadguard-pilot.provenance.json` beside it for the source references, hashes, selection, exclusions and inspection summary. Existing outputs are never overwritten. The expected pilot has 60 images and 112 target boxes according to the manifest. Save a new 70/15/15 split with seed 42 and check class coverage before registering the experiment. This small, deliberately balanced pilot tests the workflow and cannot estimate real-world defect prevalence.
+
 ## Split and export a saved dataset
 
 Restart FastAPI to create the `dataset_splits` table. On a project with a saved dataset, open **Dataset splits**, choose the archive version and enter an integer seed and train, validation and test proportions. The defaults are 42 and 0.8 / 0.1 / 0.1. Each proportion must be between 0 and 1 and the sum must be 1 (tolerance 1e-12). Zero disables that partition. Seeds must fit within the JavaScript safe integer range.
