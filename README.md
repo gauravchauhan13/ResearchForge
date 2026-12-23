@@ -41,6 +41,30 @@ Each search builds a temporary SQLite FTS5 index from that project's nonempty pa
 
 On SQLite builds without FTS5, the API scans the same pages and ranks by the total number of case-insensitive whole-word matches. Accent handling and ranking can differ. Both approaches read the project's text on every search and are intended for small local collections.
 
+## Ask your PDFs
+
+Use Python 3.11 or newer. Install the dependencies below, then configure a chat-completions-compatible provider in the same PowerShell session that launches FastAPI. For example, if a local model server is listening on port 1234, replace the model placeholder with its installed model ID.
+
+```powershell
+Set-Location E:\ResearchForge
+$env:RESEARCH_LLM_URL = "http://127.0.0.1:1234/v1/chat/completions"
+$env:RESEARCH_LLM_MODEL = "your-local-model-id"
+Remove-Item Env:RESEARCH_LLM_KEY -ErrorAction SilentlyContinue
+.\.venv\Scripts\python.exe -m uvicorn apps.api.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+The URL is the full POST endpoint. For a provider requiring Bearer authentication, set `RESEARCH_LLM_KEY` in the API process environment instead of clearing it. Keep keys out of the frontend and source control. No provider is selected by default. A remote endpoint receives the question and up to three 3,000-character windows of extracted PDF text. Choose a trusted endpoint appropriate for your documents. Search and upload work without an LLM.
+
+Start Next.js as described below, open a project, upload a text PDF and enter a question under **Ask your PDFs**. The API accepts up to 200 characters. Each question starts a local stdio MCP session, calls `search_project_pages` and reads up to three matches with `get_document_page`. No separate MCP process needs to be started.
+
+The API sends system instructions separately from the JSON containing the question and untrusted page text. The model has no tools and cannot choose the project, run commands, change the provider or request additional pages. It must return JSON in `choices[0].message.content` such as `{"citations":[{"source":1,"quote":"Latency is 42 ms."}]}`, or `{"citations":[]}` for insufficient evidence.
+
+Answers consist of up to three direct quotations of at most 600 characters each. The API checks every source number and exact quote against the supplied passages after whitespace normalization. It creates numbered references using the retrieved filenames and PDF page numbers. Missing evidence or an unverified reference yields no answer. Keyword retrieval can miss context. A genuine quote can still be irrelevant, misleading or influenced by malicious PDF text. Review the surrounding original pages before relying on it.
+
+FastAPI creates `research_answers` on startup. `POST /projects/{project_id}/research/answers` accepts `{"question":"What latency was measured?"}` and returns the saved record. `GET` on the same path returns that project's history newest first. The question, answer, citation references and status (`answered`, `insufficient_evidence`, `retrieval_error` or `provider_error`) persist in local SQLite. If the provider is missing, unreachable or returns malformed output, the saved message explains the failure. Submit the question again after correcting the configuration.
+
+Run `.\.venv\Scripts\python.exe -m pytest apps\api apps\research_mcp` to test the workflow using temporary databases, synthetic PDFs and fake provider responses. No model, paid service or API key is required.
+
 ## SQLite migration
 
 Start FastAPI from the repository root to use the existing `researchforge.db`. On startup, `migrate_projects()` in `apps/api/main.py` creates the projects table if needed, checks `PRAGMA table_info(projects)`, and adds only missing constraint columns with `ALTER TABLE` in one transaction. No manual migration command is needed.

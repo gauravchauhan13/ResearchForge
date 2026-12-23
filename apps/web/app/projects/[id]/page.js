@@ -2,6 +2,7 @@
 import Link from 'next/link'
 import ProjectConstraints from '../../ProjectConstraints'
 import Documents from './Documents'
+import ResearchAnswers from './ResearchAnswers'
 import {use, useEffect, useState} from 'react'
 
 export default function ProjectPage({params}){
@@ -36,6 +37,7 @@ export default function ProjectPage({params}){
         <h2>Research goal</h2>{project.goal}
         <ProjectConstraints project={project}/>
       </article>
+      <ResearchAnswers key={`answers-${project.id}`} projectId={project.id}/>
       <Documents key={project.id} projectId={project.id}/>
     </> : <p role="status">Loading project…</p>}
   </main>

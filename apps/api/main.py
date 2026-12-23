@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from contextlib import asynccontextmanager, closing
 from io import BytesIO
@@ -7,7 +8,8 @@ from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from pypdf import PdfReader
 
-from .research import search_pages
+from .answers import answer_question
+from .research import WORD, search_pages
 
 DATABASE = "researchforge.db"
 
@@ -49,6 +51,15 @@ def migrate_projects():
             text TEXT NOT NULL,
             PRIMARY KEY (document_id, page_number)
         )""")
+        db.execute("""CREATE TABLE IF NOT EXISTS research_answers (
+            id INTEGER PRIMARY KEY,
+            project_id INTEGER NOT NULL REFERENCES projects(id),
+            question TEXT NOT NULL,
+            answer TEXT NOT NULL,
+            citations TEXT NOT NULL,
+            status TEXT NOT NULL
+        )""")
+        db.execute("CREATE INDEX IF NOT EXISTS answers_by_project ON research_answers(project_id)")
 
 
 @asynccontextmanager
@@ -171,3 +182,35 @@ def search_research(project_id: int, q: str = Query(min_length=1, max_length=200
     get_project(project_id)
     with closing(connect()) as db:
         return search_pages(db, project_id, q)
+
+
+class Question(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    question: str = Field(min_length=1, max_length=200)
+
+
+@app.post("/projects/{project_id}/research/answers", status_code=201)
+def ask(project_id: int, body: Question):
+    get_project(project_id)
+    if not WORD.search(body.question):
+        raise HTTPException(422, "Enter a question containing a word or number.")
+    status, answer, citations = answer_question(DATABASE, project_id, body.question)
+    with closing(connect()) as db, db:
+        cursor = db.execute(
+            """INSERT INTO research_answers(project_id, question, answer, citations, status)
+               VALUES (?, ?, ?, ?, ?)""",
+            (project_id, body.question, answer, json.dumps(citations), status),
+        )
+        return {"id": cursor.lastrowid, "question": body.question, "answer": answer,
+                "citations": citations, "status": status}
+
+
+@app.get("/projects/{project_id}/research/answers")
+def answer_history(project_id: int):
+    get_project(project_id)
+    with closing(connect()) as db:
+        rows = db.execute(
+            """SELECT id, question, answer, citations, status FROM research_answers
+               WHERE project_id = ? ORDER BY id DESC""", (project_id,),
+        )
+        return [dict(row, citations=json.loads(row["citations"])) for row in rows]
