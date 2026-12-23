@@ -184,3 +184,67 @@ def test_multiple_files_rejected(client):
     response = client.post(url, files=[("file", ("a.pdf", make_pdf("Test")))] * 2)
     assert response.status_code == 400
     assert client.get(url).json() == []
+
+
+def upload_paper(client, project, filename, *pages):
+    response = client.post(
+        f"/projects/{project}/documents",
+        files={"file": (filename, make_pdf(*pages), "application/pdf")},
+    )
+    assert response.status_code == 201
+    return response.json()["id"]
+
+
+def test_rank_and_cite_pages(client):
+    project = create_project(client)
+    document = upload_paper(client, project, "trial.pdf", "Road safety test", "",
+                            "Road road road", "Road safety test")
+    url = f"/projects/{project}/research/search"
+    response = client.get(url, params={"q": "ROAD"})
+    assert response.status_code == 200
+    hits = response.json()
+    assert [hit["page_number"] for hit in hits] == [3, 1, 4]
+    assert hits[0] == {
+        "document_id": document, "filename": "trial.pdf", "page_number": 3,
+        "excerpt": "Road road road", "source_label": "trial.pdf, p. 3",
+    }
+    assert client.get(url, params={"q": 'road " OR *'}).json() == hits
+
+
+def test_search_is_project_local(client):
+    first = create_project(client)
+    second = create_project(client, "Other")
+    url = f"/projects/{first}/research/search"
+    upload_paper(client, first, "scan.pdf", "")
+    assert client.get(url, params={"q": "scan"}).json() == []
+    paper = upload_paper(client, first, "local.pdf", "Sensor data")
+    upload_paper(client, second, "private.pdf", "Sensor sensor sensor secret")
+    hits = client.get(url, params={"q": "sensor secret"}).json()
+    assert [hit["document_id"] for hit in hits] == [paper]
+    for term in ("secret", "local", "missing"):
+        assert client.get(url, params={"q": term}).json() == []
+
+
+def test_search_validation(client):
+    url = f"/projects/{create_project(client)}/research/search"
+    assert client.get(url).status_code == 422
+    for query in ("", "  ", "***", "a" * 201):
+        assert client.get(url, params={"q": query}).status_code == 422
+    assert client.get("/projects/999/research/search?q=test").status_code == 404
+
+
+def test_search_without_fts5(client):
+    from apps.api.research import search_pages
+
+    project = create_project(client)
+    upload_paper(client, project, "data.pdf", "Road study", "Road road", "Roadside")
+    upload_paper(client, create_project(client), "other.pdf", "Road")
+    with closing(sqlite3.connect("researchforge.db")) as db:
+        class WithoutFTS:
+            def execute(self, sql, *args):
+                if "USING fts5" in sql:
+                    raise sqlite3.OperationalError("no such module: fts5")
+                return db.execute(sql, *args)
+
+        hits = search_pages(WithoutFTS(), project, "road")
+        assert [hit["source_label"] for hit in hits] == ["data.pdf, p. 2", "data.pdf, p. 1"]

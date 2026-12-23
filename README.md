@@ -31,6 +31,16 @@ FastAPI uses `pypdf` to extract embedded text during the request. The status is 
 
 On startup, FastAPI creates the `documents` and `document_pages` tables if missing. Each upload stores the original PDF bytes and metadata in `documents` and one text row per page, numbered from 1, in `document_pages`. Both writes commit together in the local SQLite database. Rejected uploads leave no document. The size limit applies to the uploaded file, not its decompressed contents. Use trusted local PDFs.
 
+## Search research
+
+Open a project and enter keywords in **Search research**. For example, `road damage` finds pages containing either word. Only extracted page text is searched. Image-only scans need OCR before upload. Existing PDFs are searchable without re-uploading or migrating the database.
+
+`GET /projects/{project_id}/research/search?q=road%20damage` returns up to 20 matching pages. Each result includes `document_id`, `filename`, `page_number`, an `excerpt` of up to 300 characters and a `source_label` such as `trial.pdf, p. 3`. Page numbers start at 1 and follow PDF order, so printed page numbers may differ. No matches returns `[]`. A missing project returns 404. Queries are required, may contain up to 200 characters and must include a letter or number (422 otherwise).
+
+Each search builds a temporary SQLite FTS5 index from that project's nonempty pages. BM25 favors pages where query terms occur frequently relative to page length and gives more weight to rarer terms. Ties sort by document ID and then page number, both ascending. Punctuation separates words and search operators are treated as ordinary words. There is no phrase or semantic search.
+
+On SQLite builds without FTS5, the API scans the same pages and ranks by the total number of case-insensitive whole-word matches. Accent handling and ranking can differ. Both approaches read the project's text on every search and are intended for small local collections.
+
 ## SQLite migration
 
 Start FastAPI from the repository root to use the existing `researchforge.db`. On startup, `migrate_projects()` in `apps/api/main.py` creates the projects table if needed, checks `PRAGMA table_info(projects)`, and adds only missing constraint columns with `ALTER TABLE` in one transaction. No manual migration command is needed.

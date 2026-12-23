@@ -3,9 +3,11 @@ from contextlib import asynccontextmanager, closing
 from io import BytesIO
 from pathlib import PureWindowsPath
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from pypdf import PdfReader
+
+from .research import search_pages
 
 
 def connect():
@@ -160,3 +162,10 @@ def list_documents(project_id: int):
             (project_id,),
         )
         return [dict(row) for row in rows]
+
+
+@app.get("/projects/{project_id}/research/search")
+def search_research(project_id: int, q: str = Query(min_length=1, max_length=200)):
+    get_project(project_id)
+    with closing(connect()) as db:
+        return search_pages(db, project_id, q)

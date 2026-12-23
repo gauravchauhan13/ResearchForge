@@ -1,4 +1,5 @@
 import {useEffect, useState} from 'react'
+import ResearchSearch from './ResearchSearch'
 
 export default function Documents({projectId}){
   const url=`/api/projects/${projectId}/documents`
@@ -44,7 +45,9 @@ export default function Documents({projectId}){
     }
   }
 
-  return <form onSubmit={upload}>
+  return <>
+  {documents && <ResearchSearch key={documents.length} projectId={projectId} documents={documents}/>}
+  <form onSubmit={upload}>
     <h2>Research documents</h2>
     <label>Choose one PDF (up to 8 MiB)
       <input type="file" name="file" accept=".pdf,application/pdf" required disabled={uploading}/>
@@ -62,4 +65,5 @@ export default function Documents({projectId}){
       )}
     </div>
   </form>
+  </>
 }
