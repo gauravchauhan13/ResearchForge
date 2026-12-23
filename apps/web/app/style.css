@@ -32,6 +32,10 @@ a{color:inherit}
 .project-detail{overflow-wrap:anywhere}
 .project-detail article{white-space:pre-wrap}
 .project-detail form{margin-bottom:48px}
+.experiments form{padding:0;border:none;margin:16px 0 0}
+.experiments pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f6ef;padding:14px;border-radius:8px}
+.experiment-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.experiment-actions button{width:auto;margin:0;padding:9px 14px}
 .project-detail form[role=search]{margin-bottom:16px}
 .project-detail .answers{margin-bottom:16px}
 .answers>p:not([role]),.answer div{font-size:14px;color:#47655e}

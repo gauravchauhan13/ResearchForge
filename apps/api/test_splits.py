@@ -49,7 +49,7 @@ def test_classification_reproducibility_and_export(api):
         assert len(reopened.get(URL).json()) == 2
     with ZipFile(BytesIO(exported.content)) as package:
         assert package.read("classes.txt") == b"a\nb\n"
-        assert json.loads(package.read("manifest.json")) == recomputed
+        assert json.loads(package.read("manifest.json")) == dict(recomputed, split_id=first["id"])
         assert len(package.namelist()) == 22
         for item in first["assignments"]:
             assert item["image"] == f"{item['split']}/{item['source']}"

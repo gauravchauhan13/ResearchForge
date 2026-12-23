@@ -1,0 +1,17 @@
+{
+  "experiment_id": "00000000-0000-4000-8000-000000000000",
+  "dataset_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "split_id": 1,
+  "task_type": "detection",
+  "code_version": "synthetic-example-only",
+  "metrics": {"map50": 0.71, "map50_95": 0.42},
+  "artifacts": [{
+    "name": "synthetic-example.pt",
+    "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  }],
+  "environment": {
+    "python": "3.12",
+    "framework": "Synthetic example",
+    "accelerator": "None (no training)"
+  }
+}

@@ -125,6 +125,59 @@ Use the extracted ZIP root as the notebook dataset directory. For classification
 - `GET /projects/{project_id}/splits` lists saved summaries newest first, omitting individual assignments.
 - `GET /projects/{project_id}/splits/{split_id}/export` downloads a ZIP built from the saved assignments and source archive.
 
+## Experiment registry
+
+Restart FastAPI to create the local `experiments` table and restart Next.js for the new routes. Once a project has a saved split, **Experiments** appears below **Dataset splits**. Register a specification with a split, objective, model name, training seed (0 through 4294967295), code version, epochs, batch size, learning rate and optimizer. Use a reproducible code reference such as a Git commit or a numbered notebook version. The training seed is independent of the split seed.
+
+ResearchForge assigns a UUID and records the task type and original dataset ZIP SHA-256 from the selected project's saved split. The split's manifest also records the split seed, proportions and exact image assignments. The dataset hash identifies the source archive, not the exported split ZIP. The specification is fixed. Register another experiment to change it or record another run.
+
+### Manual Kaggle Notebook workflow
+
+1. Expand the experiment and download **both** the specification (`experiment.json`) and the associated split ZIP. Re-download older split exports to get the `split_id` in `manifest.json`.
+2. Manually make the specification and extracted split available to your notebook. Check the identifiers before using the data. Use the registered code version and parameter values. ResearchForge never starts jobs or contacts Kaggle.
+3. In ResearchForge, choose **Mark running** when you actually start the run. New experiments start as `proposed`. You may mark a proposed run running or failed, and a running run completed or failed. Completed and failed are final. Each transition records a UTC timestamp.
+4. After your notebook has produced measurements and saved an artifact, write a result JSON using the example below. Download `result.json` from the notebook output to Windows. Keep the actual artifacts separately.
+5. On the original project page expand the matching experiment, select the file, and click **Import result**. Review the saved metrics, environment and artifact references. Choose **Mark completed** separately when appropriate. Importing never changes status, and status changes never import results.
+
+The following notebook code only checks provenance and writes metadata. Set the paths and provide the actual measured metrics, framework version and accelerator from your run.
+
+```python
+import hashlib
+import json
+import platform
+from pathlib import Path
+
+root = Path("/kaggle/input/your-input")  # Adjust to the actual extracted paths.
+spec = json.loads((root / "experiment.json").read_text())
+manifest = json.loads((root / "manifest.json").read_text())
+if (manifest["source_sha256"], manifest["split_id"], manifest["dataset_type"]) != (
+    spec["dataset_sha256"], spec["split_id"], spec["task_type"]
+):
+    raise ValueError("The exported split does not match this experiment")
+
+def write_result(metrics, weights_path, framework, accelerator):
+    weights = Path(weights_path)
+    with weights.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()  # Python 3.11+
+    keys = ("experiment_id", "dataset_sha256", "split_id", "task_type", "code_version")
+    result = {key: spec[key] for key in keys}
+    result.update(
+        metrics=metrics,
+        artifacts=[{"name": weights.name, "sha256": digest}],
+        environment={"python": platform.python_version(), "framework": framework, "accelerator": accelerator},
+    )
+    Path("/kaggle/working/result.json").write_text(json.dumps(result, allow_nan=False, indent=2))
+```
+
+Call `write_result` with measured scores as ordinary Python numbers and a path to the actual weights file. See [synthetic-result.json](examples/synthetic-result.json) for the detection format. **All example identifiers, hashes and scores are fictional. No training produced them.**
+
+### Result validation and API
+
+- The five identity fields in the notebook example must match the selected specification. Use full lowercase hexadecimal SHA-256 hashes. Unknown fields are rejected.
+- Classification requires `accuracy`. Detection requires `map50` and optionally accepts `map50_95`. Both accept optional `precision`, `recall` and `f1`. Every score must be a finite number between 0 and 1 inclusive.
+- Include 1–32 distinct artifact filenames with SHA-256 values and nonblank environment strings for `python`, `framework` and `accelerator`. The browser accepts result files up to 64 KiB. Only metadata is imported. ResearchForge cannot verify external artifact bytes, execution settings or reported measurements.
+- `POST /projects/{project_id}/experiments` registers a specification. `GET` on the same path returns project records, history and results. Under that path use `POST /{experiment_id}/status` with `{"status":"running"}` or `POST /{experiment_id}/result` with the result JSON body. Each experiment accepts one result. Repeated imports and mismatches return 409 without overwriting the first result.
+
 ## Research documents
 
 Open a saved project, choose one PDF and click **Upload PDF**. Each upload accepts up to **8 MiB (8,388,608 bytes)** to keep local processing manageable. Repeat to add another paper. Reloading the page lists the project's documents newest first.

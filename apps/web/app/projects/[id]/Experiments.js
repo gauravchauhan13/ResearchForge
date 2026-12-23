@@ -1,0 +1,137 @@
+import {useEffect, useState} from 'react'
+
+async function post(url,data){
+  const response=await fetch(url,{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)
+  })
+  const value=await response.json()
+  if(!response.ok){
+    const detail=value.detail
+    const issue=Array.isArray(detail) && detail[0]
+    throw Error(issue ? `${issue.loc.slice(1).join('.') || 'Input'} — ${issue.msg}` : detail || 'Request failed.')
+  }
+  return value
+}
+
+function Experiment({item,projectId,update,latest}){
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  const {specification:spec,status,history,result}=item
+  const base=`/api/projects/${projectId}/experiments/${spec.experiment_id}`
+  const next={proposed:['running','failed'],running:['completed','failed']}[status] || []
+
+  async function submit(action,data){
+    setBusy(true)
+    setError('')
+    try {
+      if(action==='result'){
+        if(data.size>65536) throw Error('Choose a result JSON up to 64 KiB.')
+        data=JSON.parse(await data.text())
+      }
+      update(await post(`${base}/${action}`,data))
+    } catch(err) {
+      setError(err instanceof SyntaxError?'Invalid JSON file. Check the result format.':err.message)
+    } finally {setBusy(false)}
+  }
+
+  return <details open={latest}>
+    <summary>{spec.model_name} · Split #{spec.split_id} · {status}</summary>
+    <h3>{spec.objective}</h3>
+    <dl className="constraints">
+      <dt>Experiment ID</dt><dd>{spec.experiment_id}</dd>
+      <dt>Task</dt><dd>{spec.task_type}</dd>
+      <dt>Dataset SHA-256</dt><dd><code>{spec.dataset_sha256}</code></dd>
+      <dt>Code version</dt><dd>{spec.code_version}</dd>
+      <dt>Training seed</dt><dd>{spec.seed}</dd>
+    </dl>
+    <pre>{JSON.stringify(spec.training_parameters,null,2)}</pre>
+    <div className="experiment-actions">
+      <a download="experiment.json" href={`data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(spec,null,2))}`}>Download specification</a>
+      <a download href={`/api/projects/${projectId}/splits/${spec.split_id}/export`}>Download split ZIP</a>
+    </div>
+    <h3>Status history</h3>
+    <ol>{history.map(entry=><li key={entry.status}>{entry.status} · <time dateTime={entry.at}>{new Date(entry.at).toLocaleString()}</time></li>)}</ol>
+    <div className="experiment-actions">
+      {next.map(value=><button type="button" key={value} disabled={busy}
+        onClick={()=>submit('status',{status:value})}>Mark {value}</button>)}
+    </div>
+    {result ? <>
+      <h3>Imported result</h3>
+      <time dateTime={item.imported_at}>{new Date(item.imported_at).toLocaleString()}</time>
+      <pre>{JSON.stringify(result,null,2)}</pre>
+    </> : <form onSubmit={event=>{
+      event.preventDefault()
+      submit('result',new FormData(event.currentTarget).get('result'))
+    }}>
+      <label>Notebook result JSON<input name="result" type="file" accept=".json,application/json" required disabled={busy}/></label>
+      <p>Import once. This saves the result without changing status.</p>
+      <button disabled={busy}>Import result</button>
+    </form>}
+    {error && <p role="alert">{error}</p>}
+  </details>
+}
+
+export default function Experiments({projectId,splits}){
+  const url=`/api/projects/${projectId}/experiments`
+  const [items,setItems]=useState(null)
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  useEffect(()=>{
+    const controller=new AbortController()
+    fetch(url,{signal:controller.signal}).then(response=>{
+      if(!response.ok) throw Error()
+      return response.json()
+    }).then(setItems).catch(()=>{
+      if(!controller.signal.aborted) setError('Could not load experiments. Reload to try again.')
+    })
+    return ()=>controller.abort()
+  },[url])
+
+  async function create(event){
+    event.preventDefault()
+    const form=event.currentTarget
+    const data=Object.fromEntries(new FormData(form))
+    setBusy(true)
+    setError('')
+    try {
+      const saved=await post(url,{
+        split_id:Number(data.split_id),seed:Number(data.seed),objective:data.objective,
+        model_name:data.model_name,code_version:data.code_version,
+        training_parameters:{epochs:Number(data.epochs),batch_size:Number(data.batch_size),
+          learning_rate:Number(data.learning_rate),optimizer:data.optimizer}
+      })
+      setItems(previous=>[saved,...previous])
+      form.reset()
+    } catch(err){setError(err.message)} finally {setBusy(false)}
+  }
+
+  function update(saved){
+    setItems(previous=>previous.map(item=>item.specification.experiment_id===saved.specification.experiment_id?saved:item))
+  }
+
+  return <div className="plans experiments">
+    <h2>Experiments</h2>
+    <p>Register a run for a saved split. Training and status updates are manual.</p>
+    <form onSubmit={create}>
+      <label>Dataset split<select name="split_id" required>
+        {splits.map(s=><option value={s.id} key={s.id}>#{s.id} · {s.dataset_type} · {s.source_sha256.slice(0,12)} · Split seed {s.seed}</option>)}
+      </select></label>
+      <label>Objective<textarea name="objective" maxLength={500} required rows={2}/></label>
+      <div className="split-settings">
+        <label>Model name<input name="model_name" required maxLength={120}/></label>
+        <label>Code version<input name="code_version" required maxLength={120} placeholder="Commit or notebook version"/></label>
+        <label>Training seed<input name="seed" type="number" min="0" max="4294967295" required defaultValue={42}/></label>
+      </div>
+      <div className="split-settings">
+        <label>Epochs<input name="epochs" type="number" min="1" required/></label>
+        <label>Batch size<input name="batch_size" type="number" min="1" required/></label>
+        <label>Learning rate<input name="learning_rate" type="number" min="0" step="any" required/></label>
+        <label>Optimizer<input name="optimizer" required maxLength={120}/></label>
+      </div>
+      <button disabled={!items||busy}>{busy?'Saving…':'Register experiment'}</button>
+      {error && <p role="alert">{error}</p>}
+    </form>
+    {!items && !error && <p>Loading experiments…</p>}
+    {items?.map((item,i)=><Experiment key={item.specification.experiment_id} item={item} projectId={projectId} update={update} latest={i===0}/>)}
+  </div>
+}

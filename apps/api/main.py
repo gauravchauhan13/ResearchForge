@@ -9,6 +9,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadF
 from pydantic import BaseModel, ConfigDict, Field
 from pypdf import PdfReader
 
+from . import experiments
 from .answers import answer_question
 from .datasets import MAX_UPLOAD, inspect_archive
 from .planning import create_run
@@ -86,6 +87,15 @@ def migrate_projects():
             manifest TEXT NOT NULL,
             UNIQUE(dataset_id, settings)
         )""")
+        db.execute("""CREATE TABLE IF NOT EXISTS experiments (
+            id TEXT PRIMARY KEY,
+            split_id INTEGER NOT NULL REFERENCES dataset_splits(id),
+            specification TEXT NOT NULL,
+            history TEXT NOT NULL,
+            result TEXT,
+            imported_at TEXT
+        )""")
+        db.execute("CREATE INDEX IF NOT EXISTS experiments_by_split ON experiments(split_id)")
 
 
 @asynccontextmanager
@@ -233,10 +243,38 @@ def download_split(project_id: int, split_id: int):
                             WHERE d.project_id=? AND s.id=?""", (project_id, split_id)).fetchone()
     if row is None:
         raise HTTPException(404, "Split not found in this project.")
-    content = export_zip(row["archive"], json.loads(row["manifest"]))
+    content = export_zip(row["archive"], dict(json.loads(row["manifest"]), split_id=split_id))
     return Response(content, media_type="application/zip", headers={
         "Content-Disposition": f'attachment; filename="researchforge-split-{split_id}.zip"'
     })
+
+
+@app.post("/projects/{project_id}/experiments", status_code=201)
+def create_experiment(project_id: int, spec: experiments.Specification):
+    get_project(project_id)
+    with closing(connect()) as db, db:
+        return experiments.register(db, project_id, spec)
+
+
+@app.get("/projects/{project_id}/experiments")
+def list_experiments(project_id: int):
+    get_project(project_id)
+    with closing(connect()) as db:
+        return experiments.records(db, project_id)
+
+
+@app.post("/projects/{project_id}/experiments/{experiment_id}/status")
+def update_experiment(project_id: int, experiment_id: str, change: experiments.StatusChange):
+    get_project(project_id)
+    with closing(connect()) as db, db:
+        return experiments.change_status(db, project_id, experiment_id, change)
+
+
+@app.post("/projects/{project_id}/experiments/{experiment_id}/result", status_code=201)
+def import_result(project_id: int, experiment_id: str, result: experiments.Result):
+    get_project(project_id)
+    with closing(connect()) as db, db:
+        return experiments.import_result(db, project_id, experiment_id, result)
 
 
 MAX_PDF_BYTES = 8 * 1024 * 1024

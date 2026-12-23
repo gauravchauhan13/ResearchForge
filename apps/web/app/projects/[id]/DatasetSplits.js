@@ -1,11 +1,12 @@
 import {useEffect, useState} from 'react'
+import Experiments from './Experiments'
 
 const parts=['train','validation','test']
 
 function SplitSummary({split,filename,url,latest}){
   const detection=split.dataset_type==='detection'
   return <details open={latest}>
-    <summary>{filename} · {split.source_sha256.slice(0,12)} · Seed {split.seed}</summary>
+    <summary>Split #{split.id} · {filename} · {split.source_sha256.slice(0,12)} · Seed {split.seed}</summary>
     <p>{parts.map(part=>`${part} ${split.proportions[part]}`).join(' · ')}</p>
     <p>{detection?'Counts show images / boxes. An image can contain multiple classes.':'Counts show valid images.'}</p>
     <table>
@@ -64,7 +65,8 @@ export default function DatasetSplits({projectId,datasets}){
     } finally {setBusy(false)}
   }
 
-  return <form className="datasets splits" onSubmit={save}>
+  return <>
+  <form className="datasets splits" onSubmit={save}>
     <h2>Dataset splits</h2>
     <label>Dataset version
       <select name="version">
@@ -85,4 +87,6 @@ export default function DatasetSplits({projectId,datasets}){
         filename={datasets.find(d=>d.version===split.source_sha256)?.filename}/>)}
     </div>
   </form>
+  {splits?.length>0 && <Experiments projectId={projectId} splits={splits}/>}
+  </>
 }
