@@ -46,6 +46,86 @@ def register(client, kind="classification"):
     return body, result, f"{URL}/{spec['experiment_id']}"
 
 
+def notebook_run(client, tmp_path, kind):
+    """Execute the shipped cells with temporary paths and actual API exports."""
+    body, _, url = register(client, kind)
+    path = Path(__file__).parents[2] / "notebooks/researchforge.ipynb"
+    cells = [c for c in json.loads(path.read_text(encoding="utf-8"))["cells"] if c["cell_type"] == "code"]
+    namespace = {}
+    for cell in cells[:-1]:
+        exec("".join(cell["source"]), namespace)
+    spec = tmp_path / "experiment.json"
+    split = tmp_path / "split.bin"
+    spec.write_bytes(client.get(url + "/specification").raise_for_status().content)
+    split.write_bytes(client.get(f"/projects/1/splits/{body['split_id']}/export").raise_for_status().content)
+    namespace.update(SPEC=spec, SPLIT=split, OUTPUT=tmp_path / "result.json")
+
+    def run():
+        exec("".join(cells[-1]["source"]), namespace)
+
+    return namespace, run, url
+
+
+@pytest.mark.parametrize("kind,metric", [("classification", "accuracy"), ("detection", "map50")])
+def test_notebook_export_and_import(client, tmp_path, kind, metric):
+    ns, run, url = notebook_run(client, tmp_path, kind)
+    with pytest.raises(NotImplementedError, match="training"):
+        run()
+    assert not ns["OUTPUT"].exists()
+    artifact = tmp_path / "weights.bin"
+    scores = {}
+
+    def synthetic(spec, root):
+        assert spec["seed"] == 7
+        if kind == "detection":
+            assert (root / "labels/train/a.txt").read_bytes() == b"0 .5 .5 1 1"
+        else:
+            assert (root / "train/road/a.png").read_bytes() == picture()
+        return scores, [artifact], "test", "CPU"
+
+    ns[f"train_{kind}"] = synthetic
+    with pytest.raises(ValueError, match="metrics"):
+        run()
+    scores[metric] = 0.75
+    with pytest.raises(ValueError, match="Missing or empty artifact"):
+        run()
+    assert not ns["OUTPUT"].exists()
+    artifact.write_bytes(b"synthetic test bytes")
+    run()
+    result = json.loads(ns["OUTPUT"].read_bytes())
+    assert result["artifacts"] == [{"name": artifact.name, "sha256": hashlib.sha256(artifact.read_bytes()).hexdigest()}]
+    assert result["metrics"] == scores
+    client.post(url + "/result", json=result).raise_for_status()
+
+
+@pytest.mark.parametrize("key,value", [
+    ("dataset_sha256", "0" * 64), ("split_id", 999), ("task_type", "detection"),
+])
+def test_notebook_rejects_wrong_spec(client, tmp_path, key, value):
+    ns, run, _ = notebook_run(client, tmp_path, "classification")
+    spec = json.loads(ns["SPEC"].read_bytes())
+    spec[key] = value
+    ns["SPEC"].write_text(json.dumps(spec))
+    with pytest.raises(ValueError, match="mismatch"):
+        run()
+    assert not ns["OUTPUT"].exists()
+
+
+@pytest.mark.parametrize("member", ["manifest.json", "classes.txt", "data.yaml", "labels/train/a.txt", "images/train/a.png"])
+def test_notebook_checks_split_members_before_training(client, tmp_path, member):
+    ns, run, _ = notebook_run(client, tmp_path, "detection")
+    with ZipFile(ns["SPLIT"]) as source:
+        files = {name: source.read(name) for name in source.namelist()}
+    if member.endswith(".png"):
+        files[member] = b"changed"
+    else:
+        del files[member]
+    ns["SPLIT"].write_bytes(archive(*files.items()))
+    with pytest.raises(ValueError, match="Missing|Image hash mismatch"):
+        run()
+    assert not ns["OUTPUT"].exists()
+
+
 @pytest.mark.parametrize("kind", ["classification", "detection"])
 def test_result_and_status_are_independent_and_persistent(client, kind):
     _, result, url = register(client, kind)

@@ -133,47 +133,22 @@ ResearchForge assigns a UUID and records the task type and original dataset ZIP 
 
 ### Manual Kaggle Notebook workflow
 
-1. Expand the experiment and download **both** the specification (`experiment.json`) and the associated split ZIP. Re-download older split exports to get the `split_id` in `manifest.json`.
-2. Manually make the specification and extracted split available to your notebook. Check the identifiers before using the data. Use the registered code version and parameter values. ResearchForge never starts jobs or contacts Kaggle.
-3. In ResearchForge, choose **Mark running** when you actually start the run. New experiments start as `proposed`. You may mark a proposed run running or failed, and a running run completed or failed. Completed and failed are final. Each transition records a UTC timestamp.
-4. After your notebook has produced measurements and saved an artifact, write a result JSON using the example below. Download `result.json` from the notebook output to Windows. Keep the actual artifacts separately.
-5. On the original project page expand the matching experiment, select the file, and click **Import result**. Review the saved metrics, environment and artifact references. Choose **Mark completed** separately when appropriate. Importing never changes status, and status changes never import results.
+Use the standalone [ResearchForge notebook](notebooks/researchforge.ipynb). Its checks and result writer use only the Python standard library. Both training functions deliberately stop until you supply your own code. No model has been trained by this template.
 
-The following notebook code only checks provenance and writes metadata. Set the paths and provide the actual measured metrics, framework version and accelerator from your run.
+1. In **Experiments**, expand the registered experiment. Click **Download specification** and **Download split ZIP** on that same card. Keep `experiment.json` and the intact split ZIP together. Re-download older splits if their manifest lacks `split_id`.
+2. In Windows File Explorer enable file name extensions. Rename a **copy** of the split ZIP to `split.bin` to keep the upload intact during dataset import. On [Kaggle Datasets](https://www.kaggle.com/datasets) create a private dataset, upload `split.bin` and `experiment.json` as individual files, give it a title and create it. Only upload data you have permission to share with Kaggle.
+3. Create a private Python notebook on [Kaggle](https://www.kaggle.com/code). Use **File → Import Notebook** to upload `notebooks/researchforge.ipynb`. In **Add Input** select your private dataset. Copy the two mounted file paths from the Input pane into `SPEC` and `SPLIT` in the settings cell. An intact .zip path works too.
+4. Implement `train_classification` or `train_detection` as appropriate. Use the registered model, training parameters, seed and code version. Read the temporary split directory passed to the function. Resolve YOLO paths relative to that directory. Check the available evaluation partitions before measuring scores. Save actual artifacts in `/kaggle/working` and return the measured metrics dictionary, a list of artifact paths, framework with version and actual accelerator description.
+5. Select the required hardware in notebook settings. Choose **Mark running** on the ResearchForge experiment when starting the run. In Kaggle choose **Save Version → Save & Run All** for a fresh execution. Check the logs for input errors or training failures. The last cell refuses to overwrite an existing result. A missing implementation, missing metrics or missing artifact stops the run without generating a result.
+6. Open the successful saved version's **Output** tab. Download `result.json` and the artifacts to Windows. Keep the artifacts separately. In the original ResearchForge experiment select `result.json`, click **Import result**, review the reported measurements and hashes, then choose **Mark completed** separately. For a failed run use **Mark failed**. Completed and failed states are final. Register a new experiment for another run.
 
-```python
-import hashlib
-import json
-import platform
-from pathlib import Path
+The notebook compares the original dataset SHA-256, split ID and task type, checks the class list, assignments, counts and required files, and hashes every assigned image. It expects the current export format, at least one training image, up to 515 files and 40 MiB expanded including metadata. Empty YOLO labels are valid. The original archive is unavailable for rehashing and the manifest has no label digests. These checks detect inconsistent inputs but cannot authenticate the exports or establish that training occurred. The notebook hashes actual artifact files before writing the result. ResearchForge receives only reported metadata.
 
-root = Path("/kaggle/input/your-input")  # Adjust to the actual extracted paths.
-spec = json.loads((root / "experiment.json").read_text())
-manifest = json.loads((root / "manifest.json").read_text())
-if (manifest["source_sha256"], manifest["split_id"], manifest["dataset_type"]) != (
-    spec["dataset_sha256"], spec["split_id"], spec["task_type"]
-):
-    raise ValueError("The exported split does not match this experiment")
-
-def write_result(metrics, weights_path, framework, accelerator):
-    weights = Path(weights_path)
-    with weights.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()  # Python 3.11+
-    keys = ("experiment_id", "dataset_sha256", "split_id", "task_type", "code_version")
-    result = {key: spec[key] for key in keys}
-    result.update(
-        metrics=metrics,
-        artifacts=[{"name": weights.name, "sha256": digest}],
-        environment={"python": platform.python_version(), "framework": framework, "accelerator": accelerator},
-    )
-    Path("/kaggle/working/result.json").write_text(json.dumps(result, allow_nan=False, indent=2))
-```
-
-Call `write_result` with measured scores as ordinary Python numbers and a path to the actual weights file. See [synthetic-result.json](examples/synthetic-result.json) for the detection format. **All example identifiers, hashes and scores are fictional. No training produced them.**
+See [Kaggle's notebook guide](https://www.kaggle.com/docs/notebooks) for sessions and saved versions. The [synthetic result](examples/synthetic-result.json) illustrates the detection schema with fictional identifiers, hashes and scores.
 
 ### Result validation and API
 
-- The five identity fields in the notebook example must match the selected specification. Use full lowercase hexadecimal SHA-256 hashes. Unknown fields are rejected.
+- The result must match the specification's `experiment_id`, `dataset_sha256`, `split_id`, `task_type` and `code_version`. Use full lowercase hexadecimal SHA-256 hashes. Unknown fields are rejected.
 - Classification requires `accuracy`. Detection requires `map50` and optionally accepts `map50_95`. Both accept optional `precision`, `recall` and `f1`. Every score must be a finite number between 0 and 1 inclusive.
 - Include 1–32 distinct artifact filenames with SHA-256 values and nonblank environment strings for `python`, `framework` and `accelerator`. The browser accepts result files up to 64 KiB. Only metadata is imported. ResearchForge cannot verify external artifact bytes, execution settings or reported measurements.
 - `POST /projects/{project_id}/experiments` registers a specification. `GET` on the same path returns project records, history and results. Under that path use `POST /{experiment_id}/status` with `{"status":"running"}` or `POST /{experiment_id}/result` with the result JSON body. Each experiment accepts one result. Repeated imports and mismatches return 409 without overwriting the first result.
