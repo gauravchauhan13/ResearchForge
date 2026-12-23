@@ -25,6 +25,7 @@ IDENTITY_FIELDS = ("experiment_id", "dataset_sha256", "split_id", "task_type", "
 class TrainingParameters(StrictModel):
     epochs: int = Field(gt=0)
     batch_size: int = Field(gt=0)
+    image_size: int | None = Field(default=None, ge=64, le=1280, multiple_of=32)
     learning_rate: float = Field(gt=0)
     optimizer: Text
 
@@ -92,7 +93,7 @@ def register(db, project_id, spec):
     if manifest["source_sha256"] != row["version"]:
         raise HTTPException(409, "Split and dataset versions disagree.")
     experiment_id = str(uuid4())
-    specification = dict(spec.model_dump(), experiment_id=experiment_id, dataset_sha256=row["version"],
+    specification = dict(spec.model_dump(exclude_none=True), experiment_id=experiment_id, dataset_sha256=row["version"],
                          task_type=manifest["dataset_type"])
     history = [{"status": "proposed", "at": now()}]
     db.execute(

@@ -113,6 +113,8 @@ function Experiment({item,projectId,update,latest}){
 
 export default function Experiments({projectId,splits}){
   const url=`/api/projects/${projectId}/experiments`
+  const [splitId,setSplitId]=useState('')
+  const selected=splits.find(s=>String(s.id)===splitId)??splits[0]
   const [items,setItems]=useState(null)
   const [registered,setRegistered]=useState('')
   const [busy,setBusy]=useState(false)
@@ -140,11 +142,13 @@ export default function Experiments({projectId,splits}){
         split_id:Number(data.split_id),seed:Number(data.seed),objective:data.objective,
         model_name:data.model_name,code_version:data.code_version,
         training_parameters:{epochs:Number(data.epochs),batch_size:Number(data.batch_size),
-          learning_rate:Number(data.learning_rate),optimizer:data.optimizer}
+          learning_rate:Number(data.learning_rate),optimizer:data.optimizer,
+          ...(data.image_size?{image_size:Number(data.image_size)}:{})}
       })
       setItems(previous=>[saved,...previous])
       setRegistered(`Registered ${saved.specification.model_name} as proposed.`)
       form.reset()
+      setSplitId('')
     } catch(err){setError(err.message)} finally {setBusy(false)}
   }
 
@@ -156,7 +160,7 @@ export default function Experiments({projectId,splits}){
     <h2>Experiments</h2>
     <p>Register a run for a saved split. Training and status updates are manual.</p>
     <form onSubmit={create}>
-      <label>Dataset split<select name="split_id" required>
+      <label>Dataset split<select name="split_id" required value={selected?.id??''} onChange={e=>setSplitId(e.target.value)}>
         {splits.map(s=><option value={s.id} key={s.id}>#{s.id} · {s.dataset_type} · {s.source_sha256.slice(0,12)} · Split seed {s.seed}</option>)}
       </select></label>
       <label>Objective<textarea name="objective" maxLength={500} required rows={2}/></label>
@@ -168,6 +172,8 @@ export default function Experiments({projectId,splits}){
       <div className="split-settings">
         <label>Epochs<input name="epochs" type="number" min="1" required/></label>
         <label>Batch size<input name="batch_size" type="number" min="1" required/></label>
+        {selected?.dataset_type==='detection'&&
+          <label>Image size (px)<input name="image_size" type="number" min="64" max="1280" step="32" required defaultValue={640}/></label>}
         <label>Learning rate<input name="learning_rate" type="number" min="0" step="any" required/></label>
         <label>Optimizer<input name="optimizer" required maxLength={120}/></label>
       </div>

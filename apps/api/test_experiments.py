@@ -3,6 +3,7 @@ import json
 from contextlib import closing
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from zipfile import ZipFile
 
 import pytest
@@ -25,16 +26,23 @@ def client(tmp_path, monkeypatch):
         yield api
 
 
-def register(client, kind="classification"):
+def register(client, kind="classification", three_way=False):
     entries = [("road/a.png", picture())] if kind == "classification" else [
         ("classes.txt", b"crack"), ("images/a.png", picture()), ("labels/a.txt", b"0 .5 .5 1 1")]
+    if three_way:
+        for name, color in [("b", "blue"), ("c", "green"), ("d", "yellow")]:
+            entries.extend([(f"images/{name}.png", picture(color)), (f"labels/{name}.txt", b"0 .5 .5 1 1")])
     dataset = client.post("/projects/1/datasets", data={"dataset_type": kind},
                           files={"file": ("road.zip", archive(*entries))}).raise_for_status().json()
     split = client.post("/projects/1/splits", json={"version": dataset["version"], "seed": 42,
-                        "train": 1, "validation": 0, "test": 0}).raise_for_status().json()
+                        "train": .5 if three_way else 1, "validation": .25 if three_way else 0,
+                        "test": .25 if three_way else 0}).raise_for_status().json()
     body = {"split_id": split["id"], "model_name": "Demo", "seed": 7, "objective": "Test baseline",
             "training_parameters": {"epochs": 3, "batch_size": 8, "learning_rate": 0.001, "optimizer": "Adam"},
             "code_version": "notebook-v2"}
+    if kind == "detection":
+        body["model_name"] = "yolo11n.pt"
+        body["training_parameters"]["image_size"] = 416
     item = client.post(URL, json=body).raise_for_status().json()
     spec = item["specification"]
     assert spec == dict(body, task_type=kind, dataset_sha256=dataset["version"], experiment_id=spec["experiment_id"])
@@ -46,9 +54,9 @@ def register(client, kind="classification"):
     return body, result, f"{URL}/{spec['experiment_id']}"
 
 
-def notebook_run(client, tmp_path, kind):
+def notebook_run(client, tmp_path, kind, three_way=False):
     """Execute the shipped cells with temporary paths and actual API exports."""
-    body, _, url = register(client, kind)
+    body, _, url = register(client, kind, three_way)
     path = Path(__file__).parents[2] / "notebooks/researchforge.ipynb"
     cells = [c for c in json.loads(path.read_text(encoding="utf-8"))["cells"] if c["cell_type"] == "code"]
     namespace = {}
@@ -69,7 +77,8 @@ def notebook_run(client, tmp_path, kind):
 @pytest.mark.parametrize("kind,metric", [("classification", "accuracy"), ("detection", "map50")])
 def test_notebook_export_and_import(client, tmp_path, kind, metric):
     ns, run, url = notebook_run(client, tmp_path, kind)
-    with pytest.raises(NotImplementedError, match="training"):
+    error = NotImplementedError if kind == "classification" else ValueError
+    with pytest.raises(error, match="training" if kind == "classification" else "validation"):
         run()
     assert not ns["OUTPUT"].exists()
     artifact = tmp_path / "weights.bin"
@@ -96,6 +105,74 @@ def test_notebook_export_and_import(client, tmp_path, kind, metric):
     assert result["artifacts"] == [{"name": artifact.name, "sha256": hashlib.sha256(artifact.read_bytes()).hexdigest()}]
     assert result["metrics"] == scores
     client.post(url + "/result", json=result).raise_for_status()
+
+
+@pytest.mark.parametrize("failure", [None, "training", "checkpoint", "val", "test"])
+def test_yolo_notebook_with_mock_trainer(client, tmp_path, failure):
+    ns, run, url = notebook_run(client, tmp_path, "detection", three_way=True)
+    calls = []
+
+    class MockYOLO:
+        def __init__(self, weights):
+            self.weights = weights
+
+        def train(self, **options):
+            calls.append("train")
+            assert self.weights == "yolo11n.pt"
+            config = json.loads(Path(options["data"]).read_bytes())
+            assert config["train"] == "images/train" and config["val"] == "images/validation"
+            assert "test" not in config and options["val"] and options["split"] == "val"
+            for key, value in dict(seed=7, imgsz=416, epochs=3, batch=8, optimizer="Adam", lr0=.001).items():
+                assert options[key] == value
+            if failure == "training":
+                raise RuntimeError("training failed")
+            self.trainer = SimpleNamespace(best=Path(config["path"]) / "best.pt")
+            if failure != "checkpoint":
+                self.trainer.best.write_bytes(b"mock checkpoint")
+
+        def val(self, split, data, **options):
+            calls.append(split)
+            assert Path(self.weights).read_bytes() == b"mock checkpoint"
+            config = json.loads(Path(data).read_bytes())
+            assert config[split] == ("images/test" if split == "test" else "images/validation")
+            box = SimpleNamespace(map50=.75 if split == "val" else .5, map=.3, mp=.4, mr=.6)
+            return SimpleNamespace(box=box, nt_per_class=[0 if failure == split else 1])
+
+    ns["load_yolo"] = lambda: (MockYOLO, "mock", "CPU")
+    if failure:
+        with pytest.raises((RuntimeError, ValueError), match="training failed|best.pt|No evaluated targets"):
+            run()
+        assert not ns["OUTPUT"].exists()
+        assert "test" not in calls or failure == "test"
+        return
+    run()
+    assert calls == ["train", "val", "test"]
+    report = json.loads((tmp_path / "evaluation.json").read_bytes())
+    result = json.loads(ns["OUTPUT"].read_bytes())
+    assert report["validation"]["map50"] == .75 and report["registry_split"] == "test"
+    assert result["metrics"] == report["test"] == dict(map50=.5, map50_95=.3, precision=.4, recall=.6)
+    assert result["artifacts"] == [
+        {"name": name, "sha256": hashlib.sha256((tmp_path / name).read_bytes()).hexdigest()}
+        for name in ("best.pt", "evaluation.json")]
+    client.post(url + "/result", json=result).raise_for_status()
+
+
+@pytest.mark.parametrize("changes,message", [
+    ({"model_name": "other.pt"}, "Unsupported model"),
+    ({"optimizer": "auto"}, "AdamW"),
+    ({"image_size": 417}, "image_size"),
+    ({"extra": True}, "Unsupported training settings"),
+])
+def test_yolo_settings_checked_before_install(client, tmp_path, changes, message):
+    ns, run, _ = notebook_run(client, tmp_path, "detection", three_way=True)
+    ns["load_yolo"] = lambda: pytest.fail("unexpected trainer setup")
+    spec = json.loads(ns["SPEC"].read_bytes())
+    target = spec if "model_name" in changes else spec["training_parameters"]
+    target.update(changes)
+    ns["SPEC"].write_text(json.dumps(spec))
+    with pytest.raises(ValueError, match=message):
+        run()
+    assert not ns["OUTPUT"].exists()
 
 
 @pytest.mark.parametrize("key,value", [
