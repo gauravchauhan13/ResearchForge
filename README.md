@@ -124,3 +124,65 @@ Each answerable query has exactly one relevant page. Its rank is the first 1-bas
 - **No-match checks** pass only for an empty result list. They have no relevant page and are excluded from both averages.
 
 The harness prints per-query outcomes and rounds aggregate scores to four decimal places. This small regression check exercises extraction and ranking. It does not measure performance on real research collections.
+
+### 6. Run the local Research MCP server
+
+Use the official Python MCP SDK installed by `requirements.txt`. Start FastAPI at least once to initialize the database and use the web app to upload a PDF. The MCP server can then run independently. From Windows PowerShell, start it with
+
+```powershell
+Set-Location E:\ResearchForge
+.\.venv\Scripts\python.exe -m apps.research_mcp.server
+```
+
+The process waits for MCP messages on standard input and writes protocol responses to standard output. It opens `researchforge.db` in the working directory in read-only mode. It does not start a network listener. Use Ctrl+C to stop a manually started process.
+
+| Tool | Arguments | Structured result |
+| --- | --- | --- |
+| `search_project_pages` | Positive integer `project_id`, `query` of 1–200 characters containing a word or number, integer `limit` of 1–20 (default 5) | `results` in API ranking order, each with `document_id`, `filename`, `page_number`, `source_label` and `excerpt`. No matches gives an empty list. |
+| `get_document_page` | Positive integers `project_id`, `document_id`, `page_number` (starting at 1) | The same citation fields plus full extracted `text` in place of the excerpt. Blank pages may return empty text. |
+
+Missing projects, invalid arguments and unavailable pages produce MCP tool errors. A document from another project produces the same error as a missing page. Project IDs scope queries. Anyone who can run the local server can supply any project ID, so use it only with trusted local clients. There are no upload, deletion, training or network tools.
+
+#### PowerShell client example
+
+This example launches its own stdio server, searches and reads the first matching page. Run it from the repository root. Change `project_id` to the number in your project's URL and choose a keyword from its PDFs.
+
+```powershell
+@'
+import asyncio
+import sys
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+async def run():
+    project_id = 1
+    params = StdioServerParameters(command=sys.executable, args=["-m", "apps.research_mcp.server"])
+    async with stdio_client(params) as streams, ClientSession(*streams) as client:
+        await client.initialize()
+        search = await client.call_tool("search_project_pages", {
+            "project_id": project_id, "query": "battery", "limit": 3
+        })
+        if search.isError:
+            print(search.content[0].text)
+            return
+        hits = search.structuredContent["results"]
+        if not hits:
+            print("No matches")
+            return
+        hit = hits[0]
+        print(hit["source_label"], hit["excerpt"])
+        page = await client.call_tool("get_document_page", {
+            "project_id": project_id, "document_id": hit["document_id"],
+            "page_number": hit["page_number"]
+        })
+        print(page.content[0].text if page.isError else page.structuredContent["text"])
+
+asyncio.run(run())
+'@ | .\.venv\Scripts\python.exe -X utf8 -
+```
+
+Run the stdio integration test against a temporary database with synthetic PDFs using
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest apps\research_mcp -q
+```
