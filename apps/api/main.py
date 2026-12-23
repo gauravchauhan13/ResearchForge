@@ -12,7 +12,7 @@ from pypdf import PdfReader
 
 from . import experiments
 from .answers import answer_question
-from .datasets import MAX_UPLOAD, inspect_archive
+from .datasets import MAX_DETECTION_UPLOAD, MAX_UPLOAD, inspect_archive
 from .planning import create_run
 from .research import WORD, search_pages
 from .splits import SplitRequest, build_manifest, export_zip
@@ -164,11 +164,12 @@ def upload_dataset(project_id: int, file: list[UploadFile] = File(...),
     filename = PureWindowsPath(upload.filename or "").name
     if not filename.lower().endswith(".zip"):
         raise HTTPException(415, "Choose a .zip archive.")
-    content = upload.file.read(MAX_UPLOAD + 1)
+    limit = MAX_DETECTION_UPLOAD if dataset_type == "detection" else MAX_UPLOAD
+    content = upload.file.read(limit + 1)
     if not content:
         raise HTTPException(400, "The ZIP file is empty.")
-    if len(content) > MAX_UPLOAD:
-        raise HTTPException(413, "The ZIP exceeds the 8 MiB upload limit.")
+    if len(content) > limit:
+        raise HTTPException(413, f"The ZIP exceeds the {limit // 1024**2} MiB upload limit.")
     summary = inspect_archive(content, dataset_type)
     version = summary.pop("version")
     with closing(connect()) as db, db:

@@ -80,7 +80,7 @@ Use static JPEG or PNG files with matching extensions (`.jpg`, `.jpeg`, `.png`).
 | Limit | Maximum |
 | --- | --- |
 | ZIPs per request | 1 |
-| Original ZIP size | 8 MiB |
+| Original ZIP size | 8 MiB classification, 12 MiB detection |
 | Total expanded file size | 32 MiB |
 | ZIP entries including explicit folders | 512 |
 | Pixels per image | 16 million |
@@ -114,6 +114,17 @@ The CLI pins the raw [audit manifest](https://github.com/gauravchauhan13/RoadGua
 The tool checks for every audited training pair in the ZIP index and reads only selected pairs for conversion. It compares decoded JPEG dimensions and XML object counts with the manifest. It validates box edges without clipping, normalizes endpoints to ten decimal places, then calculates centers and sizes. It checks the resulting ZIP against ResearchForge upload limits and rejects corrupt or duplicate images. The archive hash records the supplied bytes and does not authenticate the source.
 
 Upload **only** `roadguard-pilot.zip` as **Object detection (YOLO)**. Keep `roadguard-pilot.provenance.json` beside it for the source references, hashes, selection, exclusions and inspection summary. Existing outputs are never overwritten. The expected pilot has 60 images and 112 target boxes according to the manifest. Save a new 70/15/15 split with seed 42 and check class coverage before registering the experiment. This small, deliberately balanced pilot tests the workflow and cannot estimate real-world defect prevalence.
+
+For a separate 200-image cohort, reuse the same verified inputs and an unused output directory.
+
+```powershell
+New-Item -ItemType Directory -Path "$dir\RoadGuard-200"
+.\.venv\Scripts\python.exe -m apps.api.rdd_pilot --archive "$dir\RDD2022_India.zip" --manifest $manifest --size 200 --output "$dir\RoadGuard-200\roadguard-200.zip"
+```
+
+The converter reconstructs and excludes the original 60 IDs. From eligible historical training rows ranked by SHA-256 of `42:sample_id`, it reserves distinct images in order for D10 (30), D00 (40), D20 (40) and D40 (40), then takes 10 additional positives and 40 clean negatives. Multi-class images can increase actual class counts. The provenance JSON lists each selection reason and every excluded audit ID. The larger detection upload budget accommodates the JPEGs while preserving the expanded-byte, entry and pixel limits.
+
+Save a 70/15/15 split with seed 42. Before training, retain the exported ZIP and SHA-256 of its exact `manifest.json` bytes outside Git. Reuse that assignment, select checkpoints on validation and reserve test for final evaluation.
 
 ## Split and export a saved dataset
 

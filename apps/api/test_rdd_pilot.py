@@ -81,6 +81,25 @@ def test_pilot_cli(source, tmp_path, monkeypatch):
     assert all(min(part["class_boxes"].values()) > 0 for part in split["summary"].values())
 
 
+def test_larger_cohort_is_disjoint_and_accounts_for_every_id():
+    rows = [sample(i, [pilot.CLASSES[i % 4]])[0] for i in range(260)]
+    rows.extend(sample(i, [])[0] for i in range(260, 320))
+    rows.append(sample(320, ["D10"], e08_locked_test_quarantine="True")[0])
+    rows.append(sample(321, ["D00"], split="val")[0])
+    prior = {r["sample_id"] for r in pilot.select(rows)[0]}
+    chosen, reasons, excluded = pilot.selection_plan(rows, 200)
+    assert (chosen, reasons, excluded) == pilot.selection_plan(rows[::-1], 200)
+    assert len(chosen) == len(reasons) == 200
+    assert set(reasons).isdisjoint(excluded)
+    assert set(reasons) | set(excluded) == {r["sample_id"] for r in rows}
+    assert {k for k, v in excluded.items() if v == "prior_pilot"} == prior
+    assert excluded["India_000320"] == "quarantine_or_unconfirmed"
+    assert excluded["India_000321"] == "outside_train"
+    assert sum(r["is_clean_negative"] == "True" for r in chosen) == 40
+    for name in pilot.CLASSES:
+        assert sum(pilot.counts(r)[name] for r in chosen) >= (30 if name == "D10" else 40)
+
+
 def test_edge_box_and_scoped_typo():
     row, image, xml = sample(6389, ["D00", "D10", "D20", "D40", "D44"])
     xml = xml.replace(b"D00", b"D0w0")

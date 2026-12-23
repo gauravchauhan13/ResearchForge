@@ -15,7 +15,7 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 from fastapi import HTTPException
 from PIL import Image
 
-from .datasets import MAX_PIXELS, MAX_UPLOAD, inspect_archive
+from .datasets import MAX_DETECTION_UPLOAD, MAX_PIXELS, MAX_UPLOAD, inspect_archive
 
 
 ROADGUARD = "https://github.com/gauravchauhan13/RoadGuard-Project23/blob/e116d633ebda77add63dba0755975c9e09362771/"
@@ -36,22 +36,29 @@ def counts(row):
     return {name: int(row[name.lower() + "_count"]) for name in CLASSES}
 
 
-def select(rows):
-    """Reserve ten distinct examples per class, rarest first, then fill to 50 positives."""
+def selection_plan(rows, size):
+    """Reconstruct the original 60 first to keep the larger cohort disjoint."""
+    if size not in (60, 200):
+        raise ValueError("Choose 60 or 200 images")
+    previous = set()
+    if size == 200:
+        previous = set(selection_plan(rows, 60)[1])
     seen = set()
     positives, negatives = [], []
-    excluded = Counter()
+    excluded = {}
     for row in rows:
         key = row["sample_id"]
         if key in seen or not re.fullmatch(r"India_[0-9]{6}", key) or row["dataset"] != "RDD2022_INDIA":
             raise ValueError(f"Duplicate or invalid audit ID: {key}")
         seen.add(key)
         if row["e08_locked_test_quarantine"] != "False":
-            excluded["quarantine_or_unconfirmed"] += 1
+            excluded[key] = "quarantine_or_unconfirmed"
         elif row["split"] != "train":
-            excluded["outside_train"] += 1
+            excluded[key] = "outside_train"
         elif row["manifest_state"] == "NON_TARGET_ONLY":
-            excluded["non_target_only"] += 1
+            excluded[key] = "non_target_only"
+        elif key in previous:
+            excluded[key] = "prior_pilot"
         elif row["manifest_state"] == "TRUE_NEGATIVE" and row["is_clean_negative"] == "True":
             negatives.append(row)
         elif row["manifest_state"] in ("TARGET_POSITIVE", "MIXED_TARGET_NON_TARGET"):
@@ -64,19 +71,36 @@ def select(rows):
 
     positives.sort(key=rank)
     negatives.sort(key=rank)
-    if len(positives) < 50 or len(negatives) < 10:
-        raise ValueError("Need 50 eligible positives and 10 clean negatives")
+    clean = 10 if size == 60 else 40
+    if len(positives) < size - clean or len(negatives) < clean:
+        raise ValueError("Insufficient positives or clean negatives")
     chosen = []
+    reasons = {}
     pools = {name: [r for r in positives if counts(r)[name]] for name in CLASSES}
-    for name in sorted(CLASSES, key=lambda c: len(pools[c])):
-        candidates = [r for r in pools[name] if r not in chosen]
-        if len(candidates) < 10:
+    quotas = {name: 10 for name in sorted(CLASSES, key=lambda c: len(pools[c]))}
+    if size == 200:
+        quotas = {"D10": 30, "D00": 40, "D20": 40, "D40": 40}
+    for name, quota in quotas.items():
+        candidates = [r for r in pools[name] if r["sample_id"] not in reasons]
+        if len(candidates) < quota:
             raise ValueError(f"Too few distinct candidates for {name}")
-        chosen.extend(candidates[:10])
-    remaining = [r for r in positives if r not in chosen]
-    chosen.extend(remaining[:10])
-    excluded["eligible_not_sampled"] = len(positives) + len(negatives) - 60
-    return chosen + negatives[:10], dict(excluded)
+        for row in candidates[:quota]:
+            reasons[row["sample_id"]] = f"{name} quota"
+            chosen.append(row)
+    remaining = [r for r in positives if r["sample_id"] not in reasons]
+    for group, reason in ((remaining[:10], "additional positive"), (negatives[:clean], "clean negative")):
+        for row in group:
+            reasons[row["sample_id"]] = reason
+            chosen.append(row)
+    for row in positives + negatives:
+        if row["sample_id"] not in reasons:
+            excluded[row["sample_id"]] = "eligible_not_sampled"
+    return chosen, reasons, excluded
+
+
+def select(rows):
+    chosen, _, excluded = selection_plan(rows, 60)
+    return chosen, dict(Counter(excluded.values()))
 
 
 def axis(lo, hi, size):
@@ -139,9 +163,9 @@ def members(source):
     return result
 
 
-def build(archive, manifest):
+def build(archive, manifest, size=60):
     rows = list(csv.DictReader(StringIO(manifest.decode("utf-8-sig"))))
-    selection, excluded = select(rows)
+    selection, reasons, excluded = selection_plan(rows, size)
     output = BytesIO()
     samples = []
     skipped = Counter()
@@ -171,13 +195,16 @@ def build(archive, manifest):
             write(jpg, image)
             write(f"labels/{key}.txt", label)
             samples.append(dict(id=key, state=row["manifest_state"], boxes=counts(row),
+                                reason=reasons[key], ignored_boxes=dict(ignored),
                                 image_sha256=digest(image), xml_sha256=digest(xml), label_sha256=digest(label)))
 
     data = output.getvalue()
-    if len(data) > MAX_UPLOAD:
-        raise ValueError("Pilot exceeds 8 MiB upload limit")
+    limit = MAX_UPLOAD if size == 60 else MAX_DETECTION_UPLOAD
+    if len(data) > limit:
+        raise ValueError(f"Pilot exceeds {limit // 1024**2} MiB upload limit")
     summary = inspect_archive(data, "detection")
-    if summary["corrupt_images"] or summary["duplicate_images"] or summary["empty_labels"] != 10:
+    if (summary["corrupt_images"] or summary["duplicate_images"] or summary["valid_images"] != size
+            or summary["empty_labels"] != sum(reason == "clean negative" for reason in reasons.values())):
         raise ValueError("Unexpected corruption, duplicate images or negative count")
     with archive.open("rb") as stream:
         source_hash = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -188,9 +215,12 @@ def build(archive, manifest):
                   conversion="VOC edges divided by image dimensions, rounded to 10 places before center/size. "
                              "D0w0 means D00 only for India_006389. No clipping.",
                   excluded_classes=sorted(IGNORED),
-                  selection="train only, quarantine=False, SHA256(seed:id), 10 per class rarest first, "
-                            "10 extra positives, 10 clean negatives",
-                  seed=SEED, exclusions=excluded, ignored_boxes=dict(skipped), samples=samples,
+                  selection="train only, quarantine=False, SHA256(seed:id), " + (
+                      "10 per class rarest first, 10 extra positives, 10 clean negatives" if size == 60 else
+                      "exclude initial 60, reserve D10:30 D00:40 D20:40 D40:40 in order, "
+                      "10 extra positives, 40 clean negatives"),
+                  seed=SEED, exclusions=dict(Counter(excluded.values())), excluded_ids=excluded,
+                  ignored_boxes=dict(skipped), samples=samples,
                   zip_bytes=len(data), zip_sha256=digest(data), inspection=summary)
     return data, report
 
@@ -200,6 +230,7 @@ def main():
     parser.add_argument("--archive", type=Path, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--size", type=int, choices=(60, 200), default=60)
     args = parser.parse_args()
     sidecar = args.output.with_suffix(".provenance.json")
     try:
@@ -208,7 +239,7 @@ def main():
         manifest = args.manifest.read_bytes()
         if digest(manifest) != MANIFEST_SHA256:
             raise ValueError("Expected the unmodified RoadGuard audit manifest at " + ROADGUARD + MANIFEST)
-        data, report = build(args.archive, manifest)
+        data, report = build(args.archive, manifest, args.size)
         with args.output.open("xb") as stream:
             stream.write(data)
         with sidecar.open("x", encoding="utf-8") as stream:

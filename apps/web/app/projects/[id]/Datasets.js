@@ -39,6 +39,7 @@ export default function Datasets({projectId}){
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const [type,setType]=useState('classification')
+  const uploadMiB=type==='detection'?12:8
   const [report,setReport]=useState(null)
 
   useEffect(()=>{
@@ -59,7 +60,7 @@ export default function Datasets({projectId}){
     setReport(null)
     const file=body.get('file')
     if(!file.size) return setError('The ZIP file is empty.')
-    if(file.size>8*1024*1024) return setError('Choose a ZIP up to 8 MiB.')
+    if(file.size>uploadMiB*1024*1024) return setError(`Choose a ZIP up to ${uploadMiB} MiB.`)
     setBusy(true)
     setError('')
     try {
@@ -95,7 +96,7 @@ export default function Datasets({projectId}){
     {type==='detection'
       ? <p>Include <code>classes.txt</code> and pairs like <code>images/road.jpg</code> and <code>labels/road.txt</code>. Use an empty label file for an image with no objects.</p>
       : <p>Use one folder per class, such as <code>cats/01.jpg</code> and <code>dogs/02.png</code>.</p>}
-    <label>Dataset ZIP (8 MiB uploaded, 32 MiB expanded)
+    <label>Dataset ZIP ({uploadMiB} MiB uploaded, 32 MiB expanded)
       <input type="file" name="file" accept=".zip,application/zip" required disabled={busy}/>
     </label>
     <button disabled={!datasets||busy}>{busy?'Inspecting images…':'Inspect and save dataset'}</button>

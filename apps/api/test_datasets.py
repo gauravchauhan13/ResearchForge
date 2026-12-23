@@ -154,6 +154,19 @@ CLASSES = ("classes.txt", b"crack\npothole\nunused\n")
 BOX = b"0 0.5 0.5 1 1"
 
 
+def test_only_detection_has_larger_upload_budget(client, monkeypatch):
+    assert main.MAX_UPLOAD == 8 * 1024**2
+    assert main.MAX_DETECTION_UPLOAD == 12 * 1024**2
+    entries = (CLASSES, ("images/a.png", picture()), ("labels/a.txt", BOX))
+    size = len(archive(*entries))
+    monkeypatch.setattr(main, "MAX_UPLOAD", size - 1)
+    monkeypatch.setattr(main, "MAX_DETECTION_UPLOAD", size)
+    assert upload(client, archive(*entries)).status_code == 413
+    assert detect(client, *entries).status_code == 201
+    monkeypatch.setattr(main, "MAX_DETECTION_UPLOAD", size - 1)
+    assert detect(client, *entries).status_code == 413
+
+
 def test_detection_persistence_counts_and_isolation(client):
     png = picture()
     entries = [CLASSES, ("images/", b""), ("labels/", b""),
