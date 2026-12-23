@@ -3,8 +3,9 @@ import sqlite3
 from contextlib import asynccontextmanager, closing
 from io import BytesIO
 from pathlib import PureWindowsPath
+from typing import Literal
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from pypdf import PdfReader
 
@@ -135,7 +136,8 @@ def get_project(project_id: int):
 
 
 @app.post("/projects/{project_id}/datasets", status_code=201)
-def upload_dataset(project_id: int, file: list[UploadFile] = File(...)):
+def upload_dataset(project_id: int, file: list[UploadFile] = File(...),
+                   dataset_type: Literal["classification", "detection"] = Form("classification")):
     get_project(project_id)
     if len(file) != 1:
         raise HTTPException(400, "Upload one dataset ZIP at a time.")
@@ -148,7 +150,7 @@ def upload_dataset(project_id: int, file: list[UploadFile] = File(...)):
         raise HTTPException(400, "The ZIP file is empty.")
     if len(content) > MAX_UPLOAD:
         raise HTTPException(413, "The ZIP exceeds the 8 MiB upload limit.")
-    summary = inspect_archive(content)
+    summary = inspect_archive(content, dataset_type)
     version = summary.pop("version")
     with closing(connect()) as db, db:
         cursor = db.execute(
@@ -170,7 +172,7 @@ def list_datasets(project_id: int):
             (project_id,),
         )
         return [{"id": row["id"], "filename": row["filename"], "version": row["version"],
-                 **json.loads(row["summary_json"])} for row in rows]
+                 "dataset_type": "classification", **json.loads(row["summary_json"])} for row in rows]
 
 
 MAX_PDF_BYTES = 8 * 1024 * 1024

@@ -20,9 +20,11 @@ Create, list and open projects through Next.js and FastAPI. Each project records
 
 Both limits accept decimals. Leave either field blank for **No limit**. API clients can omit that field or send JSON `null`. These values record targets for future evaluation.
 
-## Inspect an image classification dataset
+## Inspect image datasets
 
-Install the updated Python requirements (including Pillow) and restart FastAPI and Next.js. Open a project, choose a ZIP under **Image datasets** and select **Inspect and save dataset**. Inspection runs during the request. Reload the project to see saved versions, newest first.
+Install the updated Python requirements (including Pillow) and restart FastAPI and Next.js. Open a project, choose **Image classification** or **Object detection (YOLO)** under **Image datasets**, select a ZIP and click **Inspect and save dataset**. Inspection runs during the request. Reload the project to see saved versions, newest first.
+
+### Image classification
 
 Put each class folder directly at the archive root. Each image path has exactly two components, such as `cats/01.jpg`. An example ZIP contains these entries.
 
@@ -39,7 +41,41 @@ On Windows, if `E:\Samples` contains just the two class folders, create the ZIP 
 Compress-Archive -Path E:\Samples\cats,E:\Samples\dogs -DestinationPath E:\Samples.zip
 ```
 
-Use static JPEG or PNG files with matching extensions. Keep class capitalization consistent. Omit wrapper folders, split subfolders, metadata files, links and hidden system files. Use standard stored or deflated ZIP entries without encryption. The API checks every entry before decoding images. It rejects unsafe paths, duplicate paths ignoring case, unsupported extensions, empty archives and empty class folders. It reads members in memory without extracting paths to disk.
+### YOLO object detection
+
+For RoadGuard, put these entries directly at the root of the ZIP. The two folders are flat. Each image needs a corresponding lowercase `.txt` file with exactly the same stem and capitalization. Each image stem must be unique even across different extensions or capitalization.
+
+```text
+classes.txt
+images/road_01.jpg
+images/road_02.png
+labels/road_01.txt
+labels/road_02.txt
+```
+
+Use UTF-8 text. In `classes.txt`, list one nonblank class per line. The first line has ID 0. For example, these lines assign 0 to cracks and 1 to potholes.
+
+```text
+crack
+pothole
+```
+
+Each nonblank label row specifies one bounding box in the order `class_id center_x center_y width height`, separated by whitespace. For example, `labels/road_01.txt` can contain these two objects.
+
+```text
+0 0.30 0.50 0.20 0.40
+1 0.75 0.80 0.30 0.20
+```
+
+Use an integer ID from the class list. Normalize horizontal values by image width and vertical values by image height, measured from the top left. Write ordinary unsigned decimals from 0 to 1 with up to 20 fractional digits. Width and height must be positive. All four edges must stay inside the image, including boxes touching its boundaries.
+
+**An image with no objects needs an empty label file.** For example, leave `labels/road_02.txt` empty for a clear road. Blank lines are ignored. Each text file may be up to 1 MiB. Use 1–1,000 unique class names ignoring case, each up to 100 characters.
+
+The summary counts all images and reports corrupt images and byte-identical valid copies separately. Class counts measure annotated boxes, including annotations for corrupt or duplicate images. Classes with zero boxes remain visible. Missing, invalid or unmatched labels return HTTP 422 with an unsaved inspection report and up to ten diagnostics. An invalid label file contributes no boxes. Correct the ZIP and submit it again.
+
+### Shared limits and storage
+
+Use static JPEG or PNG files with matching extensions (`.jpg`, `.jpeg`, `.png`). Keep class capitalization consistent. Omit wrapper folders, split subfolders, extra metadata files, links and hidden system files. Use standard stored or deflated ZIP entries without encryption. The API checks every entry before decoding images. It rejects unsafe paths, duplicate paths ignoring case, unsupported extensions, empty archives and empty class folders. It reads members in memory without extracting paths to disk. Both declared sizes and actual expanded bytes count toward the limit, including detection text files.
 
 | Limit | Maximum |
 | --- | --- |
@@ -50,7 +86,9 @@ Use static JPEG or PNG files with matching extensions. Keep class capitalization
 | Pixels per image | 16 million |
 | Combined pixels | 128 million |
 
-Pillow checks image structure and decodes the pixels. Unreadable files with supported image extensions count as corrupt. A damaged ZIP fails the whole request. The class table shows valid and corrupt counts separately. Valid totals include duplicates. For each SHA-256 hash of valid image file bytes, every copy after the first counts as one duplicate, even across classes. Re-encoded images with different bytes do not match. Inspection leaves all files unchanged.
+Pillow checks image structure and decodes the pixels. Unreadable files with supported image extensions count as corrupt. A damaged ZIP fails the whole request. The classification table shows valid and corrupt counts separately. Valid totals include duplicates. For each SHA-256 hash of valid image file bytes, every copy after the first counts as one duplicate, even across classes. Re-encoded images with different bytes do not match. Inspection leaves all files unchanged.
+
+Send the multipart field `dataset_type` as `classification` or `detection`. Omitting it defaults to classification. New summaries store their type in SQLite, and earlier summaries display as classification without rewriting existing archives.
 
 `POST /projects/{project_id}/datasets` takes the ZIP in the multipart `file` field. FastAPI saves the original ZIP bytes, filename, summary and full SHA-256 archive version together in the local SQLite `datasets` table. The table is created at startup. Re-uploading the exact ZIP to the same project returns HTTP 409. Repacking can change the version even if the pictures are identical. `GET /projects/{project_id}/datasets` returns project summaries without archive bytes. The page displays the first 12 version characters.
 
