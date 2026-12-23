@@ -10,7 +10,21 @@ ResearchForge is an MCP-based platform for machine learning engineering. It will
 
 ## Current milestone
 
-Create and list projects through the Next.js interface and FastAPI. Projects are stored locally in SQLite (`researchforge.db` in the repository root). API tests pass.
+Create, list and open projects through Next.js and FastAPI. Each project records a research goal and the constraints to use when evaluating candidate models.
+
+| Field | Meaning | Accepted values |
+| --- | --- | --- |
+| `target_device` | Hardware the model should run on, such as a Pixel 8 | Required for new projects, 1–100 characters after trimming whitespace |
+| `max_latency_ms` | Maximum inference time in milliseconds | Optional positive number |
+| `max_model_size_mb` | Maximum model size in megabytes | Optional positive number |
+
+Both limits accept decimals. Leave either field blank for **No limit**. API clients can omit that field or send JSON `null`. These values record targets for future evaluation.
+
+## SQLite migration
+
+Start FastAPI from the repository root to use the existing `researchforge.db`. On startup, `migrate_projects()` in `apps/api/main.py` creates the projects table if needed, checks `PRAGMA table_info(projects)`, and adds only missing constraint columns with `ALTER TABLE` in one transaction. No manual migration command is needed.
+
+Existing projects keep their IDs, names and goals. Their target device defaults to **Unspecified** and both limits default to SQL `NULL`. Later startups leave saved values intact.
 
 `compose.yaml` describes a future PostgreSQL setup and is reserved for a later milestone; it is not used by the current SQLite setup.
 

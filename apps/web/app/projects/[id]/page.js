@@ -1,5 +1,6 @@
 'use client'
 import Link from 'next/link'
+import ProjectConstraints from '../../ProjectConstraints'
 import {use, useEffect, useState} from 'react'
 
 export default function ProjectPage({params}){
@@ -30,7 +31,10 @@ export default function ProjectPage({params}){
     <header><b>◈ ResearchForge</b><Link href="/">← Back to Projects</Link></header>
     {error ? <p role="alert">{error}</p> : project ? <>
       <h1>{project.name}</h1>
-      <article><h2>Research goal</h2>{project.goal}</article>
+      <article>
+        <h2>Research goal</h2>{project.goal}
+        <ProjectConstraints project={project}/>
+      </article>
     </> : <p role="status">Loading project…</p>}
   </main>
 }

@@ -13,6 +13,10 @@ a{color:inherit}
 .project-card:is(:hover,:focus-visible) h3{text-decoration:underline}
 .project-detail{overflow-wrap:anywhere}
 .project-detail article{white-space:pre-wrap}
+.limits{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr));column-gap:14px}
+.constraints{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:20px 0 0;padding-top:16px;border-top:1px solid #d7ded7;font-size:14px}
+.constraints dt{color:#47655e}
+.constraints dd{margin:0;font-weight:600}
 h2{margin-top:0;font-size:21px}h3{margin:8px 0}
 label{font-weight:600;font-size:14px}
 input,textarea,button{display:block;width:100%;font:16px system-ui;border-radius:8px;padding:13px;border:1px solid #b7c7bf;margin:7px 0 20px}
