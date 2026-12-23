@@ -1,4 +1,5 @@
 import {useEffect, useState} from 'react'
+import DatasetSplits from './DatasetSplits'
 
 function DetectionCounts({dataset}){
   return <>
@@ -78,7 +79,8 @@ export default function Datasets({projectId}){
     } finally {setBusy(false)}
   }
 
-  return <form className="datasets" onSubmit={inspect}>
+  return <>
+  <form className="datasets" onSubmit={inspect}>
     <h2>Image datasets</h2>
     <label>Dataset type
       <select name="dataset_type" value={type} disabled={busy} onChange={event=>{
@@ -107,4 +109,6 @@ export default function Datasets({projectId}){
       {datasets?.map((dataset,i)=><DatasetSummary key={dataset.id} dataset={dataset} latest={i===0}/>)}
     </div>
   </form>
+  {datasets?.length>0 && <DatasetSplits projectId={projectId} datasets={datasets}/>}
+  </>
 }

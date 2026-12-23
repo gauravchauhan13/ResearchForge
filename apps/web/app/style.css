@@ -14,6 +14,11 @@ form,article,.plans{background:white;border:1px solid #d7ded7;border-radius:16px
 .datasets table{width:100%;border-collapse:collapse;font-size:14px}
 .datasets th,.datasets td{padding:8px;text-align:right;border-bottom:1px solid #d7ded7}
 .datasets th:first-child{text-align:left}
+.split-settings{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr));gap:0 12px}
+.splits details{overflow-x:auto}
+.splits tfoot,.splits a{font-weight:600}
+.splits a{display:inline-block;margin-top:16px}
+.splits ul{color:#854218;padding-left:20px}
 .datasets p:not([role]){font-size:14px;color:#47655e}
 .plans h3{margin-top:20px}
 .plans ol{padding-left:22px}

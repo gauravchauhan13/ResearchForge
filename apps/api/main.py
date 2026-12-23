@@ -5,7 +5,7 @@ from io import BytesIO
 from pathlib import PureWindowsPath
 from typing import Literal
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from pypdf import PdfReader
 
@@ -13,6 +13,7 @@ from .answers import answer_question
 from .datasets import MAX_UPLOAD, inspect_archive
 from .planning import create_run
 from .research import WORD, search_pages
+from .splits import SplitRequest, build_manifest, export_zip
 
 DATABASE = "researchforge.db"
 
@@ -77,6 +78,13 @@ def migrate_projects():
             summary_json TEXT NOT NULL,
             archive BLOB NOT NULL,
             UNIQUE(project_id, version)
+        )""")
+        db.execute("""CREATE TABLE IF NOT EXISTS dataset_splits (
+            id INTEGER PRIMARY KEY,
+            dataset_id INTEGER NOT NULL REFERENCES datasets(id),
+            settings TEXT NOT NULL,
+            manifest TEXT NOT NULL,
+            UNIQUE(dataset_id, settings)
         )""")
 
 
@@ -173,6 +181,62 @@ def list_datasets(project_id: int):
         )
         return [{"id": row["id"], "filename": row["filename"], "version": row["version"],
                  "dataset_type": "classification", **json.loads(row["summary_json"])} for row in rows]
+
+
+@app.post("/projects/{project_id}/splits")
+def create_split(project_id: int, request: SplitRequest):
+    get_project(project_id)
+    settings = request.model_dump_json()
+    with closing(connect()) as db, db:
+        dataset = db.execute(
+            "SELECT id, summary_json, archive FROM datasets WHERE project_id=? AND version=?",
+            (project_id, request.version),
+        ).fetchone()
+        if dataset is None:
+            raise HTTPException(404, "Dataset version not found in this project.")
+        key = (dataset["id"], settings)
+        select = "SELECT id, manifest FROM dataset_splits WHERE dataset_id=? AND settings=?"
+        row = db.execute(select, key).fetchone()
+        if row is None:
+            kind = json.loads(dataset["summary_json"]).get("dataset_type", "classification")
+            manifest = build_manifest(dataset["archive"], kind, request)
+            db.execute("""INSERT INTO dataset_splits(dataset_id,settings,manifest)
+                          VALUES(?,?,?) ON CONFLICT(dataset_id,settings) DO NOTHING""",
+                       (*key, json.dumps(manifest)))
+            row = db.execute(select, key).fetchone()
+        return {"id": row["id"], **json.loads(row["manifest"])}
+
+
+@app.get("/projects/{project_id}/splits")
+def list_splits(project_id: int):
+    get_project(project_id)
+    with closing(connect()) as db:
+        rows = db.execute("""SELECT s.id, s.manifest FROM dataset_splits s
+                             JOIN datasets d ON d.id=s.dataset_id
+                             WHERE d.project_id=? ORDER BY s.id DESC""", (project_id,))
+        results = []
+        for row in rows:
+            manifest = json.loads(row["manifest"])
+            del manifest["assignments"]
+            results.append({"id": row["id"], **manifest})
+        return results
+
+
+@app.get("/projects/{project_id}/splits/{split_id}/export")
+def download_split(project_id: int, split_id: int):
+    get_project(project_id)
+    if not 0 < split_id < 2**63:
+        raise HTTPException(404, "Split not found in this project.")
+    with closing(connect()) as db:
+        row = db.execute("""SELECT s.manifest, d.archive FROM dataset_splits s
+                            JOIN datasets d ON d.id=s.dataset_id
+                            WHERE d.project_id=? AND s.id=?""", (project_id, split_id)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Split not found in this project.")
+    content = export_zip(row["archive"], json.loads(row["manifest"]))
+    return Response(content, media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="researchforge-split-{split_id}.zip"'
+    })
 
 
 MAX_PDF_BYTES = 8 * 1024 * 1024

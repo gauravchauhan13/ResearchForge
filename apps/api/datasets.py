@@ -100,7 +100,7 @@ def read_member(archive, info, remaining):
     return b"".join(chunks)
 
 
-def inspect_archive(content, dataset_type="classification"):
+def inspect_archive(content, dataset_type="classification", *, image_hashes=None):
     detection = dataset_type == "detection"
     annotations = {}
     images = set()
@@ -146,6 +146,8 @@ def inspect_archive(content, dataset_type="classification"):
                     continue
                 counts["valid"] += 1
                 digest = hashlib.sha256(data).digest()
+                if image_hashes is not None:
+                    image_hashes[info.filename] = digest.hex()
                 if digest in hashes:
                     duplicates += 1
                 hashes.add(digest)

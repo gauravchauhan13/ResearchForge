@@ -94,6 +94,37 @@ Send the multipart field `dataset_type` as `classification` or `detection`. Omit
 
 Each saved version uses local disk space. This feature is for small samples and does not train models, export data or contact Kaggle.
 
+## Split and export a saved dataset
+
+Restart FastAPI to create the `dataset_splits` table. On a project with a saved dataset, open **Dataset splits**, choose the archive version and enter an integer seed and train, validation and test proportions. The defaults are 42 and 0.8 / 0.1 / 0.1. Each proportion must be between 0 and 1 and the sum must be 1 (tolerance 1e-12). Zero disables that partition. Seeds must fit within the JavaScript safe integer range.
+
+Choose **Create split**, review the actual counts and warnings, then select **Download split ZIP**. The original archive and inspection remain unchanged. Repeating the same request reuses its saved manifest. Change the seed or proportions to save another configuration. A different seed can produce the same assignment on small datasets.
+
+### Assignment rules
+
+1. Recheck the archive hash and image validity. Exclude corrupt images and their labels. Reject a dataset with no usable images. Group all copies of each valid image by SHA-256 of its bytes, including copies across classes. Copies stay together and retain their labels.
+2. Process larger groups first. Break equal-size ties using a SHA-256 hash of the seed and image digest. For each group, prefer a partition that reduces the combined squared deviation from the requested overall and per-class image counts. Each term is scaled by the corresponding population. Equal scores favor train, validation, then test.
+3. Reserve remaining groups for empty requested partitions and prioritize missing class coverage when enough independent groups exist. With three active partitions a class needs at least three distinct image hashes to appear in all three. Check warnings for classes with missing coverage, including declared classes with zero usable images.
+
+For classification, the summary counts images per class. For detection, each image contributes once to each class it contains. The report also counts every bounding box. Images with empty label files count toward image totals. One image can contain several classes and many boxes, so class image totals can overlap. Balancing uses class presence, not box frequency. Grouping and coverage take priority over exact proportions. The greedy assignment cannot guarantee ideal balance, resolve conflicting annotations or identify visually similar images with different bytes.
+
+### Local ZIP layout
+
+Every export includes `classes.txt` and `manifest.json`. The manifest records the source archive SHA-256, algorithm version, dataset type, seed, proportions, class order, actual distributions, warnings, excluded image paths and assignments with original paths, image hashes and output paths.
+
+| Type | Example exported paths |
+| --- | --- |
+| Classification | `train/cats/a.jpg`, `validation/dogs/b.png`, `test/cats/c.jpg` |
+| Detection | `images/train/a.jpg` with `labels/train/a.txt`, and corresponding `validation` and `test` folders |
+
+Use the extracted ZIP root as the notebook dataset directory. For classification, use the sorted names in `classes.txt` as a common index across partitions, since folders with no images can be absent. Detection preserves the original class ID order and label bytes. Its `data.yaml` uses relative image paths, maps `val` to `images/validation` and omits empty partitions. Check that the partitions required by your notebook are populated. ResearchForge does not contact Kaggle or start training.
+
+### Split API
+
+- `POST /projects/{project_id}/splits` accepts JSON with `version` (full lowercase SHA-256), `seed`, `train`, `validation` and `test`. It returns the saved ID and manifest.
+- `GET /projects/{project_id}/splits` lists saved summaries newest first, omitting individual assignments.
+- `GET /projects/{project_id}/splits/{split_id}/export` downloads a ZIP built from the saved assignments and source archive.
+
 ## Research documents
 
 Open a saved project, choose one PDF and click **Upload PDF**. Each upload accepts up to **8 MiB (8,388,608 bytes)** to keep local processing manageable. Repeat to add another paper. Reloading the page lists the project's documents newest first.
