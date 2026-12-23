@@ -1,4 +1,5 @@
 'use client'
+import Link from 'next/link'
 import {useEffect,useState} from 'react'
 
 export default function Workspace(){
@@ -47,7 +48,11 @@ export default function Workspace(){
       <div aria-live="polite">
         <h2>Saved projects · {projects?.length ?? '…'}</h2>
         {projects?.length===0 && <p>Your first project will appear here.</p>}
-        {projects?.map(p=><article key={p.id}><small>PROJECT / {p.id}</small><h3>{p.name}</h3>{p.goal}</article>)}
+        {projects?.map(p=>
+          <Link className="project-card" key={p.id} href={`/projects/${p.id}`}>
+            <article><small>PROJECT / {p.id} →</small><h3>{p.name}</h3>{p.goal}</article>
+          </Link>
+        )}
       </div>
     </section>
   </main>

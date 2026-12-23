@@ -2,7 +2,7 @@ import os
 from contextlib import asynccontextmanager
 
 import sqlite3
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -49,3 +49,16 @@ def projects():
             "SELECT id, name, goal FROM projects ORDER BY id DESC"
         ).fetchall()
         return [dict(row) for row in rows]
+
+
+@app.get("/projects/{project_id}")
+def get_project(project_id: int):
+    if not -(2**63) <= project_id < 2**63:
+        raise HTTPException(status_code=404, detail="Project not found")
+    with connect() as db:
+        row = db.execute(
+            "SELECT id, name, goal FROM projects WHERE id = ?", (project_id,)
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return dict(row)

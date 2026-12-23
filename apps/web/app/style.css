@@ -7,6 +7,12 @@ h1{font:clamp(48px,7vw,82px) Georgia;margin:40px 0}
 section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:6%;padding-bottom:80px;align-items:start}
 form,article{background:white;border:1px solid #d7ded7;border-radius:16px;padding:26px;overflow-wrap:anywhere}
 article{margin-bottom:16px;border-left:5px solid #36937c}
+a{color:inherit}
+.project-card{display:block;text-decoration:none;border-radius:16px}
+.project-card:is(:hover,:focus-visible) article{border-color:#145947}
+.project-card:is(:hover,:focus-visible) h3{text-decoration:underline}
+.project-detail{overflow-wrap:anywhere}
+.project-detail article{white-space:pre-wrap}
 h2{margin-top:0;font-size:21px}h3{margin:8px 0}
 label{font-weight:600;font-size:14px}
 input,textarea,button{display:block;width:100%;font:16px system-ui;border-radius:8px;padding:13px;border:1px solid #b7c7bf;margin:7px 0 20px}
