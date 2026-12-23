@@ -33,7 +33,11 @@ a{color:inherit}
 .project-detail article{white-space:pre-wrap}
 .project-detail form{margin-bottom:48px}
 .experiments form{padding:0;border:none;margin:16px 0 0}
-.experiments pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f6ef;padding:14px;border-radius:8px}
+.experiments .constraints>div{display:contents}
+.experiments dt::first-letter{text-transform:uppercase}
+.experiments [role=status]:not(:empty){margin-top:12px;color:#145947;font-weight:600}
+.experiments ul{padding-left:20px}
+.experiments code{overflow-wrap:anywhere}
 .experiment-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
 .experiment-actions button{width:auto;margin:0;padding:9px 14px}
 .project-detail form[role=search]{margin-bottom:16px}

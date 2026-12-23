@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager, closing
 from io import BytesIO
 from pathlib import PureWindowsPath
 from typing import Literal
+from uuid import UUID
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
@@ -261,6 +262,26 @@ def list_experiments(project_id: int):
     get_project(project_id)
     with closing(connect()) as db:
         return experiments.records(db, project_id)
+
+
+@app.get("/projects/{project_id}/experiments/{experiment_id}/specification")
+def download_specification(project_id: int, experiment_id: UUID):
+    get_project(project_id)
+    with closing(connect()) as db:
+        spec = experiments.records(db, project_id, str(experiment_id))[0]["specification"]
+    return Response(json.dumps(spec, indent=2, ensure_ascii=False), media_type="application/json",
+                    headers={"Content-Disposition": 'attachment; filename="experiment.json"'})
+
+
+@app.get("/projects/{project_id}/experiments/{experiment_id}/bundle")
+def download_experiment_bundle(project_id: int, experiment_id: UUID):
+    get_project(project_id)
+    with closing(connect()) as db:
+        content = experiments.bundle(db, project_id, str(experiment_id))
+    return Response(content, media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="experiment-{experiment_id}.zip"',
+        "Cache-Control": "no-store",
+    })
 
 
 @app.post("/projects/{project_id}/experiments/{experiment_id}/status")

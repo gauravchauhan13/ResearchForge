@@ -1,5 +1,9 @@
+import hashlib
 import json
+from contextlib import closing
+from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 from fastapi.testclient import TestClient
@@ -80,3 +84,74 @@ def test_project_isolation(client):
     assert client.post(foreign + "/status", json={"status": "failed"}).status_code == 404
     assert client.get(URL).json()[0]["status"] == "proposed"
     assert client.post(url + "/status", json={"status": "failed"}).json()["status"] == "failed"
+
+
+def test_synthetic_workflow_and_bundle_after_restart(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DATABASE", tmp_path / "researchforge.db")
+    data = archive(*[(f"{label}/{i}.png", picture((i, color, 0)))
+                     for label, color in (("day", 1), ("night", 2)) for i in range(5)])
+    with TestClient(main.app) as api:
+        api.post("/projects", json={"name": "Synthetic", "goal": "Compare", "target_device": "CPU"}).raise_for_status()
+        dataset = api.post("/projects/1/datasets", files={"file": ("sample.zip", data)}).raise_for_status().json()
+        split = api.post("/projects/1/splits", json={"version": dataset["version"], "seed": 23,
+                         "train": 0.6, "validation": 0.2, "test": 0.2}).raise_for_status().json()
+        params = {"epochs": 2, "batch_size": 4, "learning_rate": 0.01, "optimizer": "SGD"}
+        created = api.post(URL, json={"split_id": split["id"], "model_name": "../demo\\unsafe",
+                           "objective": "Synthetic check", "seed": 12, "code_version": "test-v1",
+                           "training_parameters": params}).raise_for_status().json()
+        identifier = created["specification"]["experiment_id"]
+        base = f"{URL}/{identifier}"
+        spec = api.get(base + "/specification").raise_for_status().json()
+        assert spec == created["specification"] and spec["training_parameters"] == params
+        exported = api.get(f"/projects/1/splits/{split['id']}/export").raise_for_status()
+        with ZipFile(BytesIO(exported.content)) as package:
+            manifest = json.loads(package.read("manifest.json"))
+            assert manifest["source_sha256"] == spec["dataset_sha256"] == hashlib.sha256(data).hexdigest()
+            assert manifest["split_id"] == spec["split_id"] == split["id"]
+            assert manifest["seed"] == 23 and spec["seed"] == 12
+            assert {e["split"] for e in manifest["assignments"]} == {"train", "validation", "test"}
+            for entry in manifest["assignments"]:
+                assert hashlib.sha256(package.read(entry["image"])).hexdigest() == entry["sha256"]
+        api.post(base + "/status", json={"status": "running"}).raise_for_status()
+        result = {"experiment_id": identifier, "dataset_sha256": dataset["version"], "split_id": split["id"],
+                  "task_type": "classification", "code_version": "test-v1", "metrics": {"accuracy": 0.75},
+                  "artifacts": [{"name": "synthetic.bin", "sha256": "a"*64}],
+                  "environment": {"python": "3.12", "framework": "Synthetic", "accelerator": "None"}}
+        api.post(base + "/result", json=result).raise_for_status()
+        assert api.get(base + "/bundle").status_code == 409
+        final = api.post(base + "/status", json={"status": "completed"}).raise_for_status().json()
+        assert final["status"] == "completed" and final["result"]["metrics"] == {"accuracy": 0.75}
+        original = api.get(base + "/bundle").raise_for_status()
+        assert original.headers["content-type"] == "application/zip"
+        assert original.headers["content-disposition"] == f'attachment; filename="experiment-{identifier}.zip"'
+
+    with TestClient(main.app) as restarted:
+        assert restarted.get(URL).json() == [final]
+        assert restarted.get(base + "/bundle").content == original.content
+    with ZipFile(BytesIO(original.content)) as bundle:
+        assert sorted(bundle.namelist()) == ["README.md", "experiment.json", "history.json",
+                                           "manifest.json", "result.json"]
+        assert json.loads(bundle.read("experiment.json")) == spec
+        assert json.loads(bundle.read("manifest.json")) == manifest
+        assert json.loads(bundle.read("result.json")) == result
+        history = json.loads(bundle.read("history.json"))
+        assert history == {"experiment_id": identifier, **{k: final[k] for k in
+                           ("status", "history", "created_at", "imported_at")}}
+        assert b"not been independently verified" in bundle.read("README.md")
+
+
+def test_export_guards(client):
+    _, result, url = register(client, "detection")
+    assert client.get(url + "/bundle").status_code == 409
+    client.post(url + "/status", json={"status": "running"}).raise_for_status()
+    client.post(url + "/status", json={"status": "completed"}).raise_for_status()
+    assert client.get(url + "/bundle").status_code == 409
+    client.post(url + "/result", json=result).raise_for_status()
+    assert client.get(url + "/bundle").status_code == 200
+    for action in ("bundle", "specification"):
+        assert client.get(f"{url.replace(URL, OTHER)}/{action}").status_code == 404
+        assert client.get(f"{URL}/00000000-0000-4000-8000-000000000000/{action}").status_code == 404
+    assert client.get(f"{URL}/invalid%0Aname/bundle").status_code == 422
+    with closing(main.connect()) as db, db:
+        db.execute("UPDATE experiments SET result=?", (json.dumps(dict(result, code_version="changed")),))
+    assert client.get(url + "/bundle").status_code == 409

@@ -178,6 +178,26 @@ Call `write_result` with measured scores as ordinary Python numbers and a path t
 - Include 1–32 distinct artifact filenames with SHA-256 values and nonblank environment strings for `python`, `framework` and `accelerator`. The browser accepts result files up to 64 KiB. Only metadata is imported. ResearchForge cannot verify external artifact bytes, execution settings or reported measurements.
 - `POST /projects/{project_id}/experiments` registers a specification. `GET` on the same path returns project records, history and results. Under that path use `POST /{experiment_id}/status` with `{"status":"running"}` or `POST /{experiment_id}/result` with the result JSON body. Each experiment accepts one result. Repeated imports and mismatches return 409 without overwriting the first result.
 
+### Download an experiment bundle
+
+After importing a result and marking the experiment **completed**, expand its entry on the project page and select **Download Experiment Bundle**. The two actions remain independent. For an existing completed record without a result, import the result first.
+
+The ZIP contains five files with fixed names. The download name uses the experiment UUID.
+
+| File | Contents |
+| --- | --- |
+| `experiment.json` | Registered specification including model, training parameters, training seed and code version |
+| `manifest.json` | Same manifest as the split ZIP, including original dataset SHA-256, split ID, split seed, proportions, image hashes and assignments |
+| `result.json` | Imported metrics, environment and artifact names and hashes |
+| `history.json` | Experiment ID, current status, UTC creation and import timestamps and manual status changes |
+| `README.md` | Instructions for reproducing the experiment externally |
+
+The registry checks project ownership and consistency of the stored identifiers. The metrics, environment and artifact hashes are **reported metadata**. ResearchForge does not independently verify the external run or fetch its files. Keep the split ZIP, source code, environment details and model artifacts separately. The bundle alone cannot recreate an execution environment or guarantee identical results.
+
+Under `/projects/{project_id}/experiments/{experiment_id}`, use `GET /specification` for the standalone specification and `GET /bundle` for the completed experiment ZIP. A missing or out-of-project experiment returns 404. An incomplete experiment, absent result or inconsistent provenance returns 409.
+
+Run `.\.venv\Scripts\python.exe -m pytest apps/api/test_experiments.py -q` from the repository root to exercise the workflow. The tests create local synthetic images and fictional result metadata, export and compare the files, and restart the app against a temporary SQLite database. They do not run training or contact Kaggle.
+
 ## Research documents
 
 Open a saved project, choose one PDF and click **Upload PDF**. Each upload accepts up to **8 MiB (8,388,608 bytes)** to keep local processing manageable. Repeat to add another paper. Reloading the page lists the project's documents newest first.

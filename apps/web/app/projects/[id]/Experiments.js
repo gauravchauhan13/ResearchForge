@@ -13,25 +13,50 @@ async function post(url,data){
   return value
 }
 
+function Fields({values}){
+  return <dl className="constraints">
+    {Object.entries(values).map(([key,value])=>
+      <div key={key}><dt>{key.replaceAll('_',' ')}</dt><dd>{value}</dd></div>
+    )}
+  </dl>
+}
+
 function Experiment({item,projectId,update,latest}){
-  const [busy,setBusy]=useState(false)
+  const [busy,setBusy]=useState('')
   const [error,setError]=useState('')
+  const [notice,setNotice]=useState('')
   const {specification:spec,status,history,result}=item
   const base=`/api/projects/${projectId}/experiments/${spec.experiment_id}`
   const next={proposed:['running','failed'],running:['completed','failed']}[status] || []
 
   async function submit(action,data){
-    setBusy(true)
+    setBusy(action)
     setError('')
+    setNotice('')
     try {
+      if(action==='bundle'){
+        const response=await fetch(`${base}/bundle`)
+        if(!response.ok){
+          const issue=await response.json().catch(()=>null)
+          throw Error(issue?.detail || 'Bundle download failed. Reload and try again.')
+        }
+        const link=document.createElement('a')
+        link.href=URL.createObjectURL(await response.blob())
+        link.download=`experiment-${spec.experiment_id}.zip`
+        link.click()
+        setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+        setNotice('Experiment bundle download started.')
+        return
+      }
       if(action==='result'){
         if(data.size>65536) throw Error('Choose a result JSON up to 64 KiB.')
         data=JSON.parse(await data.text())
       }
       update(await post(`${base}/${action}`,data))
+      setNotice(action==='status'?`Marked ${data.status}.`:'Result imported. Status unchanged.')
     } catch(err) {
       setError(err instanceof SyntaxError?'Invalid JSON file. Check the result format.':err.message)
-    } finally {setBusy(false)}
+    } finally {setBusy('')}
   }
 
   return <details open={latest}>
@@ -44,29 +69,44 @@ function Experiment({item,projectId,update,latest}){
       <dt>Code version</dt><dd>{spec.code_version}</dd>
       <dt>Training seed</dt><dd>{spec.seed}</dd>
     </dl>
-    <pre>{JSON.stringify(spec.training_parameters,null,2)}</pre>
+    <h3>Training parameters</h3>
+    <Fields values={spec.training_parameters}/>
     <div className="experiment-actions">
-      <a download="experiment.json" href={`data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(spec,null,2))}`}>Download specification</a>
+      <a download href={`${base}/specification`}>Download specification</a>
       <a download href={`/api/projects/${projectId}/splits/${spec.split_id}/export`}>Download split ZIP</a>
     </div>
     <h3>Status history</h3>
     <ol>{history.map(entry=><li key={entry.status}>{entry.status} · <time dateTime={entry.at}>{new Date(entry.at).toLocaleString()}</time></li>)}</ol>
     <div className="experiment-actions">
-      {next.map(value=><button type="button" key={value} disabled={busy}
+      {next.map(value=><button type="button" key={value} disabled={!!busy}
         onClick={()=>submit('status',{status:value})}>Mark {value}</button>)}
     </div>
     {result ? <>
       <h3>Imported result</h3>
       <time dateTime={item.imported_at}>{new Date(item.imported_at).toLocaleString()}</time>
-      <pre>{JSON.stringify(result,null,2)}</pre>
+      <p>Metrics, environment and artifact hashes are reported by the notebook and have not been independently verified.</p>
+      <h3>Reported metrics</h3>
+      <Fields values={result.metrics}/>
+      <h3>Environment</h3>
+      <Fields values={result.environment}/>
+      <h3>Artifacts</h3>
+      <ul>{result.artifacts.map(artifact=><li key={artifact.name}>
+        <strong>{artifact.name}</strong> · SHA-256 <code>{artifact.sha256}</code>
+      </li>)}</ul>
+      {status==='completed' && <button type="button" disabled={!!busy} onClick={()=>submit('bundle')}>
+        {busy==='bundle'?'Preparing bundle…':'Download Experiment Bundle'}
+      </button>}
     </> : <form onSubmit={event=>{
       event.preventDefault()
       submit('result',new FormData(event.currentTarget).get('result'))
     }}>
-      <label>Notebook result JSON<input name="result" type="file" accept=".json,application/json" required disabled={busy}/></label>
+      <label>Notebook result JSON<input name="result" type="file" accept=".json,application/json" required disabled={!!busy}/></label>
       <p>Import once. This saves the result without changing status.</p>
-      <button disabled={busy}>Import result</button>
+      <button disabled={!!busy}>Import result</button>
     </form>}
+    {(!result || status!=='completed') && status!=='failed' &&
+      <p>Bundle available after completion and result import.</p>}
+    <div role="status">{busy ? (busy==='bundle'?'Preparing ZIP…':'Saving…') : notice}</div>
     {error && <p role="alert">{error}</p>}
   </details>
 }
@@ -74,6 +114,7 @@ function Experiment({item,projectId,update,latest}){
 export default function Experiments({projectId,splits}){
   const url=`/api/projects/${projectId}/experiments`
   const [items,setItems]=useState(null)
+  const [registered,setRegistered]=useState('')
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   useEffect(()=>{
@@ -91,6 +132,7 @@ export default function Experiments({projectId,splits}){
     event.preventDefault()
     const form=event.currentTarget
     const data=Object.fromEntries(new FormData(form))
+    setRegistered('')
     setBusy(true)
     setError('')
     try {
@@ -101,6 +143,7 @@ export default function Experiments({projectId,splits}){
           learning_rate:Number(data.learning_rate),optimizer:data.optimizer}
       })
       setItems(previous=>[saved,...previous])
+      setRegistered(`Registered ${saved.specification.model_name} as proposed.`)
       form.reset()
     } catch(err){setError(err.message)} finally {setBusy(false)}
   }
@@ -132,6 +175,7 @@ export default function Experiments({projectId,splits}){
       {error && <p role="alert">{error}</p>}
     </form>
     {!items && !error && <p>Loading experiments…</p>}
+    <div role="status">{registered}</div>
     {items?.map((item,i)=><Experiment key={item.specification.experiment_id} item={item} projectId={projectId} update={update} latest={i===0}/>)}
   </div>
 }

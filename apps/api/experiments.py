@@ -2,8 +2,10 @@
 
 import json
 from datetime import datetime, timezone
+from io import BytesIO
 from typing import Annotated, Literal
 from uuid import uuid4
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -17,6 +19,7 @@ Text = Annotated[str, Field(min_length=1, max_length=120)]
 SHA256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 SplitID = Annotated[int, Field(gt=0, lt=2**63)]
 Score = Annotated[float, Field(ge=0, le=1)]
+IDENTITY_FIELDS = ("experiment_id", "dataset_sha256", "split_id", "task_type", "code_version")
 
 
 class TrainingParameters(StrictModel):
@@ -133,7 +136,7 @@ def change_status(db, project_id, experiment_id, change):
 def import_result(db, project_id, experiment_id, result):
     db.execute("BEGIN IMMEDIATE")
     record = records(db, project_id, experiment_id)[0]
-    for key in ("experiment_id", "dataset_sha256", "split_id", "task_type", "code_version"):
+    for key in IDENTITY_FIELDS:
         if getattr(result, key) != record["specification"][key]:
             raise HTTPException(409, f"Result {key} does not match this experiment.")
     if record["result"] is not None:
@@ -143,3 +146,60 @@ def import_result(db, project_id, experiment_id, result):
     db.execute("UPDATE experiments SET result=?, imported_at=? WHERE id=?",
                (result.model_dump_json(), record["imported_at"], experiment_id))
     return record
+
+
+BUNDLE_README = """# Reproducing this experiment externally
+
+1. Obtain the training code at the code_version recorded in experiment.json.
+   Use its model, training seed and training_parameters. The split seed is separate.
+2. Download the matching split ZIP from the same ResearchForge project. Compare its
+   manifest.json with this one, including split_id, source_sha256 and assignments.
+   If starting from the original dataset ZIP, check its SHA-256 against source_sha256
+   and copy each source to its assigned image path. For detection also copy each
+   source_label to its label path. Preserve the order of classes.
+3. Check each image's bytes against its assignment sha256. Use the recorded
+   partitions and recreate the reported environment in result.json as closely as
+   possible. Run the code externally and compare new measurements with the report.
+4. history.json records manual status changes and the local result import time.
+
+ResearchForge checks that the stored experiment, split and result identifiers agree.
+Metrics, execution environment, artifact names and hashes are reported metadata.
+They have not been independently verified. The bundle contains no dataset bytes,
+training code, model weights or credentials. Exact reproduction is not guaranteed.
+"""
+
+
+def bundle(db, project_id, experiment_id):
+    db.execute("BEGIN")
+    item = records(db, project_id, experiment_id)[0]
+    if item["status"] != "completed" or item["result"] is None:
+        raise HTTPException(409, "Complete the experiment and import its result before downloading a bundle.")
+    row = db.execute(
+        """SELECT s.id, s.manifest, d.version FROM experiments e
+           JOIN dataset_splits s ON s.id=e.split_id JOIN datasets d ON d.id=s.dataset_id
+           WHERE d.project_id=? AND e.id=?""", (project_id, experiment_id),
+    ).fetchone()
+    spec, result = item["specification"], item["result"]
+    manifest = json.loads(row["manifest"])
+    if (spec["experiment_id"] != experiment_id or spec["split_id"] != row["id"]
+            or spec["dataset_sha256"] != row["version"] or manifest["source_sha256"] != row["version"]
+            or manifest["dataset_type"] != spec["task_type"]
+            or any(result[key] != spec[key] for key in IDENTITY_FIELDS)):
+        raise HTTPException(409, "Stored experiment, split and result metadata disagree.")
+
+    files = {
+        "experiment.json": spec,
+        "manifest.json": dict(manifest, split_id=row["id"]),
+        "result.json": result,
+        "history.json": {"experiment_id": experiment_id, "status": item["status"],
+                         "created_at": item["created_at"], "imported_at": item["imported_at"],
+                         "history": item["history"]},
+    }
+    output = BytesIO()
+    with ZipFile(output, "w") as archive:
+        # Fixed names and timestamps keep user-supplied metadata out of ZIP paths.
+        for name, value in files.items():
+            archive.writestr(ZipInfo(name), json.dumps(value, indent=2, ensure_ascii=False),
+                             compress_type=ZIP_DEFLATED)
+        archive.writestr(ZipInfo("README.md"), BUNDLE_README, compress_type=ZIP_DEFLATED)
+    return output.getvalue()
