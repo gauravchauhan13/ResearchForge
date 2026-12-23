@@ -17,6 +17,7 @@ MAX_EXPANDED = 32 * 1024 * 1024
 MAX_ENTRIES = 512
 MAX_PIXELS = 16_000_000
 MAX_TOTAL_PIXELS = 128_000_000
+CHUNK_SIZE = 64 * 1024
 FORMATS = {".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG"}
 
 
@@ -58,15 +59,31 @@ def validate_members(archive):
     return files
 
 
+def read_member(archive, info, remaining):
+    chunks = []
+    read_bytes = 0
+    with archive.open(info) as stream:
+        while True:
+            chunk = stream.read(min(CHUNK_SIZE, remaining + 1 - read_bytes))
+            if not chunk:
+                break
+            read_bytes += len(chunk)
+            if read_bytes > remaining:
+                raise HTTPException(413, "ZIP exceeds 512 entries or 32 MiB expanded.")
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def inspect_archive(content):
     distribution = {}
     hashes = set()
-    duplicates = pixels = 0
+    duplicates = expanded = pixels = 0
     try:
         with zipfile.ZipFile(BytesIO(content)) as archive:
             files = validate_members(archive)
             for info, label, expected in files:
-                data = archive.read(info)
+                data = read_member(archive, info, MAX_EXPANDED - expanded)
+                expanded += len(data)
                 counts = distribution.setdefault(label, {"valid": 0, "corrupt": 0})
                 try:
                     with Image.open(BytesIO(data), formats=["JPEG", "PNG"]) as image:

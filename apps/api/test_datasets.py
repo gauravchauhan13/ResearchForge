@@ -116,3 +116,29 @@ def test_limits(client, monkeypatch, module, limit):
     monkeypatch.setattr(module, limit, 1)
     assert upload(client, data).status_code == 413
     assert client.get(URL).json() == []
+
+
+@pytest.mark.parametrize("limit_delta", [-1, 20])
+def test_underreported_header_size_rejected(client, monkeypatch, limit_delta):
+    png = picture()
+    assert len(png) > 40
+    data = archive(("one/a.png", png), ("two/b.png", png))
+    monkeypatch.setattr(datasets, "MAX_EXPANDED", len(png) + limit_delta)
+
+    real_zipfile = datasets.zipfile.ZipFile
+
+    class UnderreportedZipFile(real_zipfile):
+        def infolist(self):
+            infos = super().infolist()
+            for info in infos:
+                info.file_size = 10
+            return infos
+
+        def open(self, name, mode="r", pwd=None, *, force_zip64=False):
+            return BytesIO(png)
+
+    monkeypatch.setattr(datasets.zipfile, "ZipFile", UnderreportedZipFile)
+    response = upload(client, data)
+    assert response.status_code == 413
+    assert "32 MiB" in response.json()["detail"]
+    assert client.get(URL).json() == []
