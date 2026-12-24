@@ -190,7 +190,7 @@ See [Kaggle's notebook guide](https://www.kaggle.com/docs/notebooks) for session
 
 - The result must match the specification's `experiment_id`, `dataset_sha256`, `split_id`, `task_type` and `code_version`. Use full lowercase hexadecimal SHA-256 hashes. Unknown fields are rejected.
 - Classification requires `accuracy`. Detection requires `map50` and optionally accepts `map50_95`. Both accept optional `precision`, `recall` and `f1`. Every score must be a finite number between 0 and 1 inclusive.
-- Include 1–32 distinct artifact filenames with SHA-256 values and nonblank environment strings for `python`, `framework` and `accelerator`. The browser accepts result files up to 64 KiB. Only metadata is imported. ResearchForge cannot verify external artifact bytes, execution settings or reported measurements.
+- Include 1–32 distinct artifact filenames with SHA-256 values and nonblank environment strings for `python`, `framework` and `accelerator`. Each artifact may also declare an integer `size_bytes` from 0 through 9007199254740991. The browser accepts result files up to 64 KiB. Import saves only metadata. A separate artifact integrity check compares a local file with the imported checksum.
 - `POST /projects/{project_id}/experiments` registers a specification. `GET` on the same path returns project records, history and results. Under that path use `POST /{experiment_id}/status` with `{"status":"running"}` or `POST /{experiment_id}/result` with the result JSON body. Each experiment accepts one result. Repeated imports and mismatches return 409 without overwriting the first result.
 
 ### Experiment reproducibility manifests
@@ -266,7 +266,61 @@ Structured hashes use SHA-256 over Python `json.dumps(value, sort_keys=True, ens
 - `local.split_sha256` hashes the saved split object before the export adds `split_id`. The pretty-printed exported file has its own byte hash.
 - Each nonempty partition hashes an object with ordered `classes` and that partition's ordered `assignments`. Assignments include paths and SHA-256 of the original image bytes. Detection adds `label_sha256` for the exact label bytes, including empty labels. Empty partitions have count zero and a null digest.
 
-These checks establish local consistency at creation time. A hash of declared settings cannot establish that a notebook used them. No external artifacts, metrics, dependency installations or hardware are independently verified. Even complete metadata cannot guarantee identical training or prove reproduction. Snapshots are immutable through the API, without protection against direct SQLite edits. Creation is synchronous and depends on the installed inspector and split algorithm.
+These checks establish local consistency at creation time. A hash of declared settings cannot establish that a notebook used them. Snapshot creation does not check external artifacts, metrics, dependency installations or hardware. Even complete metadata cannot guarantee identical training or prove reproduction. Snapshots are immutable through the API, without protection against direct SQLite edits. Creation is synchronous and depends on the installed inspector and split algorithm.
+
+### Artifact integrity
+
+Restart FastAPI to create the local `artifact_verifications` table and restart Next.js. Open **Experiments → Reproducibility**. After importing a result, save a manifest revision containing its artifact declarations. A pre-import revision has no files to check. Under **Artifact integrity**, choose a local file beside the intended declaration and select **Check checksum**. The file may have a different local name.
+
+Open a history entry to compare SHA-256 values and download **Export evidence JSON**. **Export history JSON** includes all attempts and the latest state for each declaration in the selected revision. Use **Previous revision** and **Next revision** to inspect earlier checks. Creating a new revision starts a separate history, even if the declarations are identical. The original result and snapshot (including its historical `artifact_bytes_verified: false`) remain unchanged.
+
+| State | Meaning |
+| --- | --- |
+| `unverified` | The revision has a declared digest and no recorded attempt for this artifact. |
+| `matched` | SHA-256 of a complete, nonempty submission equals the declaration. |
+| `mismatch` | A complete, nonempty submission has a different digest. |
+| `unavailable` | An empty, interrupted, timed-out or incomplete transfer prevented comparison. No partial checksum is recorded. |
+| `missing_checksum` | A historical declaration lacks a digest. A complete file can be hashed, but no comparison is possible. New result imports still require SHA-256. |
+
+The latest recorded attempt determines each summary. History is newest first and preserves mismatches after a later match. A size discrepancy is separate from the digest comparison. A match establishes byte-level agreement with the declared checksum only. It cannot establish authenticity, safety, training correctness, metric accuracy or successful reproduction. There is no experiment-wide verification flag.
+
+#### Verification API
+
+Use `/projects/{project_id}/experiments/{experiment_id}/verifications` with a required positive `revision`. The zero-based `artifact_index` selects an entry in the revision's ordered `reported_result.artifacts` array.
+
+| Request | Purpose |
+| --- | --- |
+| `GET ?revision=2` | Retrieve `summary` and `history` for revision 2. |
+| `POST ?revision=2&artifact_index=0` | Send one raw file as `application/octet-stream`. A completed check returns 201, including a confirmed mismatch. |
+| `GET ?revision=2&verification_id=5` | Retrieve one scoped evidence record. |
+| Append `&download=true` to either GET | Export the selected evidence or complete revision history as JSON. |
+
+For example, in PowerShell inspect the summary first and select the correct revision and index. The POST creates permanent local evidence.
+
+```powershell
+$project = Read-Host 'Project ID'
+$experiment = Read-Host 'Experiment UUID'
+$revision = Read-Host 'Manifest revision'
+$url = "http://127.0.0.1:8000/projects/$project/experiments/$experiment/verifications?revision=$revision"
+(Invoke-RestMethod -Uri $url).summary
+$index = Read-Host 'Artifact index'
+$file = Read-Host 'Local file'
+$check = Invoke-RestMethod -Method Post -Uri "$url&artifact_index=$index" -InFile $file -ContentType 'application/octet-stream'
+$check
+Invoke-WebRequest -Uri "$url&verification_id=$($check.verification_id)&download=true" -OutFile "evidence-$($check.verification_id).json"
+```
+
+#### Evidence schema and limits
+
+Schema version 1 stores `verification_id`, `project_id`, `experiment_id`, `manifest_revision`, the canonical full snapshot `manifest_sha256`, `artifact_index`, declared `name`, `declared_sha256`, `computed_sha256`, `declared_size_bytes`, `observed_size_bytes`, `outcome`, UTC `verified_at`, `method` (`sha256-stream-v1`) and a nullable `failure` message. Unknown declared sizes are null. A failure's observed size counts bytes received before processing stopped. The database uses an integer primary key and a composite foreign key to the project, experiment and revision.
+
+- Maximum **8 MiB** per file, **60 seconds** for the incoming stream and **four concurrent checks per API process**. Provide `Content-Length` or `X-Artifact-Size` for the actual transfer. If both are present they must agree. The declared artifact size is independent of this transport check.
+- FastAPI streams opaque bytes into SHA-256 in blocks of at most 64 KiB. It never opens a client path, downloads a URL, runs model code, deserializes a file or creates a temporary artifact file. The browser sends the selected bytes to the local server without a filename. Transport chunks can exceed 64 KiB. Next.js and other intermediaries may buffer data or time out earlier than FastAPI.
+- SQLite holds no write transaction during hashing. A short transaction rechecks project membership, revision fingerprint and declaration before appending evidence. Invalid references (404), changed or malformed declarations (409), oversized files (413), invalid media types (415), missing lengths (411), conflicting headers (400), exhausted capacity (429) and database contention (503) do not create a comparison.
+- Empty bodies (422), short or interrupted transfers (400) and timeouts (408) can return an `unavailable` evidence record. The browser rejects empty and oversized files before upload. After a connection failure, refresh history before retrying. A request that never reaches the API cannot produce evidence.
+- Use a trusted local instance. Project scoping does not authenticate a caller. SQLite and exported JSON are unsigned and can be modified outside the application. Retain original files and independently trusted declarations separately. Attempts accumulate without a retention limit. Each history request loads the entire revision, so disk use and response memory grow with the number of attempts.
+
+Both historical RoadGuard pilot result formats support checks of `best.pt` and `evaluation.json` without editing the result or supplying declared sizes. Checks require an explicit manifest revision and manual file selection. No Kaggle access is involved.
 
 ### Download an experiment bundle
 

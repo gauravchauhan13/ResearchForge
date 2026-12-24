@@ -1,4 +1,5 @@
 import {useEffect, useState} from 'react'
+import ArtifactIntegrity from './ArtifactIntegrity'
 
 function post(url,data){
   return postJSON(url,JSON.stringify(data))
@@ -33,11 +34,11 @@ const declarationLabels={
   hardware:'Hardware',execution_reference:'External run reference'
 }
 
-function Snapshot({value,url}){
+function Snapshot({value,base}){
   const {local,split,specification:spec,declared,reported_result:reported,completeness}=value
   return <>
     <p>Revision {value.revision} · {value.status} · {new Date(value.created_at).toLocaleString()}</p>
-    <a download href={`${url}?revision=${value.revision}&download=true`}>Export manifest JSON</a>
+    <a download href={`${base}/manifest?revision=${value.revision}&download=true`}>Export manifest JSON</a>
     <h3>Computed locally · SHA-256</h3>
     <Fields values={{
       Dataset:<code>{local.dataset_sha256}</code>,
@@ -51,16 +52,19 @@ function Snapshot({value,url}){
     <Fields values={{model:spec.model_name,code_version:spec.code_version,training_seed:spec.seed,
       split_seed:split.seed,...spec.training_parameters}}/>
     <h3>Declared metadata and external reports</h3>
-    <p>ResearchForge has not verified the execution, source revision or artifact bytes.</p>
+    <p>Execution and source revision are unverified. Artifact checks are recorded separately below.</p>
     <Fields values={Object.fromEntries(Object.entries({...declared,...reported.environment}).map(([key,v])=>
       [key,v==null?'Missing':typeof v==='object'?JSON.stringify(v):v]))}/>
-    {reported.artifacts?.map(file=><p key={file.name}>{file.name} · <code>{file.sha256}</code></p>)}
     <p>{completeness.missing.length?`Missing fields: ${completeness.missing.join(', ')}`:
       'All tracked fields are present. Reproduction has not been tested.'}</p>
+    {reported.artifacts?.length
+      ? <ArtifactIntegrity key={`${base}/${value.revision}`} base={base} manifest={value}/>
+      : <p>No artifacts declared in this revision.</p>}
   </>
 }
 
-function Reproducibility({url,initial}){
+function Reproducibility({base,initial}){
+  const url=`${base}/manifest`
   const [latest,setLatest]=useState(initial)
   const [shown,setShown]=useState(initial)
   const [busy,setBusy]=useState(false)
@@ -112,7 +116,7 @@ function Reproducibility({url,initial}){
         <button disabled={busy||shown.revision===1} onClick={()=>load(shown.revision-1)}>Previous revision</button>
         <button disabled={busy||shown.revision===latest.revision} onClick={()=>load(shown.revision+1)}>Next revision</button>
       </div>}
-      <Snapshot value={shown} url={url}/>
+      <Snapshot value={shown} base={base}/>
     </>}
     <form hidden={shown?.revision!==latest?.revision} onSubmit={save} key={latest?.revision}>
       <p>Save the current registry state as a permanent snapshot. Optional declarations are stored and exported.
@@ -198,7 +202,7 @@ function Experiment({item,projectId,update,latest}){
     {result ? <>
       <h3>Imported result</h3>
       <time dateTime={item.imported_at}>{new Date(item.imported_at).toLocaleString()}</time>
-      <p>Metrics, environment and artifact hashes are reported by the notebook and have not been independently verified.</p>
+      <p>Metrics, environment and hashes are notebook declarations. See Reproducibility for separate checksum checks.</p>
       <h3>Reported metrics</h3>
       <Fields values={result.metrics}/>
       <h3>Environment</h3>
@@ -220,7 +224,7 @@ function Experiment({item,projectId,update,latest}){
     </form>}
     {(!result || status!=='completed') && status!=='failed' &&
       <p>Bundle available after completion and result import.</p>}
-    <Reproducibility url={`${base}/manifest`} initial={item.manifest}/>
+    <Reproducibility key={base} base={base} initial={item.manifest}/>
     <div role="status">{busy ? (busy==='bundle'?'Preparing ZIP…':'Saving…') : notice}</div>
     {error && <p role="alert">{error}</p>}
   </details>

@@ -6,11 +6,13 @@ from pathlib import PureWindowsPath
 from typing import Literal
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from pypdf import PdfReader
 
-from . import experiments, reproducibility
+from . import artifacts, experiments, reproducibility
 from .answers import answer_question
 from .datasets import MAX_DETECTION_UPLOAD, MAX_UPLOAD, inspect_archive
 from .planning import create_run
@@ -104,6 +106,17 @@ def migrate_projects():
             payload TEXT NOT NULL,
             PRIMARY KEY(project_id, experiment_id, revision)
         )""")
+        db.execute("""CREATE TABLE IF NOT EXISTS artifact_verifications (
+            id INTEGER PRIMARY KEY,
+            project_id INTEGER NOT NULL,
+            experiment_id TEXT NOT NULL,
+            revision INTEGER NOT NULL,
+            payload TEXT NOT NULL,
+            FOREIGN KEY(project_id, experiment_id, revision)
+                REFERENCES experiment_manifests(project_id, experiment_id, revision)
+        )""")
+        db.execute("""CREATE INDEX IF NOT EXISTS verifications_by_revision
+                      ON artifact_verifications(project_id, experiment_id, revision)""")
 
 
 @asynccontextmanager
@@ -319,6 +332,43 @@ def get_manifest(project_id: int, experiment_id: UUID, revision: int | None = Qu
         name = f"reproducibility-{experiment_id}-r{value['revision']}.json"
         headers["Content-Disposition"] = f'attachment; filename="{name}"'
     return Response(json.dumps(value, indent=2, ensure_ascii=False), media_type="application/json", headers=headers)
+
+
+VERIFICATIONS = "/projects/{project_id}/experiments/{experiment_id}/verifications"
+
+
+@app.post(VERIFICATIONS, status_code=201, openapi_extra={"requestBody": {"required": True, "content": {
+    "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}})
+async def verify_artifact(request: Request, project_id: int, experiment_id: UUID,
+                          revision: int = Query(gt=0, lt=2**63), artifact_index: int = Query(ge=0, lt=32)):
+    scope = project_id, str(experiment_id), revision
+    if not artifacts.SLOTS.acquire(blocking=False):
+        raise HTTPException(429, "All verification slots are busy. Retry shortly.")
+    try:
+        with artifacts.database_errors():
+            await run_in_threadpool(get_project, project_id)
+            item, fingerprint = await run_in_threadpool(artifacts.target, connect, scope, artifact_index)
+        measurement = await artifacts.measure(request)
+        evidence, status = await run_in_threadpool(artifacts.save, connect, scope, item, fingerprint, measurement)
+    finally:
+        artifacts.SLOTS.release()
+    if status != 201:
+        return JSONResponse({"detail": evidence["failure"], "evidence": evidence}, status_code=status)
+    return evidence
+
+
+@app.get(VERIFICATIONS)
+def verification_history(project_id: int, experiment_id: UUID, revision: int = Query(gt=0, lt=2**63),
+                         verification_id: int | None = Query(None, gt=0, lt=2**63), download: bool = False):
+    with artifacts.database_errors():
+        get_project(project_id)
+        with closing(connect()) as db:
+            value = artifacts.read(db, (project_id, str(experiment_id), revision), verification_id)
+    headers = {"Cache-Control": "no-store"}
+    if download:
+        name = f"evidence-{experiment_id}-r{revision}-{verification_id or 'history'}.json"
+        headers["Content-Disposition"] = f'attachment; filename="{name}"'
+    return JSONResponse(value, headers=headers)
 
 
 @app.get("/projects/{project_id}/experiments/{experiment_id}/bundle")

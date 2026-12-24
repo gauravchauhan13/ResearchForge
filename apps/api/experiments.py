@@ -46,6 +46,7 @@ class StatusChange(StrictModel):
 class Artifact(StrictModel):
     name: str = Field(min_length=1, max_length=255, pattern=r'^[^/\\:\x00-\x1f]+$')
     sha256: SHA256
+    size_bytes: int | None = Field(None, ge=0, le=2**53 - 1, exclude_if=lambda value: value is None)
 
 
 class Environment(StrictModel):
