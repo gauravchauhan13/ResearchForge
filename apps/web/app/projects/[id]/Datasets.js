@@ -107,6 +107,7 @@ export default function Datasets({projectId}){
     </>}
     <div aria-live="polite">
       {!datasets && !error && <p>Loading datasets…</p>}
+    {datasets?.length===0 && <p className="hint">No datasets yet. Inspect a ZIP to create splits and register experiments.</p>}
       {datasets?.map((dataset,i)=><DatasetSummary key={dataset.id} dataset={dataset} latest={i===0}/>)}
     </div>
   </form>

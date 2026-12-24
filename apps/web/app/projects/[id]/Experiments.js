@@ -372,6 +372,7 @@ export default function Experiments({projectId,splits}){
       {error && <p role="alert">{error}</p>}
     </form>
     {!items && !error && <p>Loading experiments…</p>}
+    {items?.length===0 && <p className="hint">No experiments registered for this project.</p>}
     <div role="status">{registered}</div>
     {items?.map((item,i)=><Experiment key={item.specification.experiment_id} item={item} projectId={projectId} update={update} latest={i===0}/>)}
   </div>

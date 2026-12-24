@@ -32,17 +32,21 @@ export default function ProjectPage({params}){
   },[id])
 
   return <main className="project-detail">
-    <header><b>◈ ResearchForge</b><Link href="/">← Back to Projects</Link></header>
+    <Link className="back" href="/">← All projects</Link>
     {error ? <p role="alert">{error}</p> : project ? <>
       <h1>{project.name}</h1>
-      <article>
+      <article className="goal">
         <h2>Research goal</h2>{project.goal}
         <ProjectConstraints project={project}/>
       </article>
-      <Datasets key={`datasets-${project.id}`} projectId={project.id}/>
-      <ResearchPlans key={`plans-${project.id}`} projectId={project.id}/>
-      <ResearchAnswers key={`answers-${project.id}`} projectId={project.id}/>
-      <Documents key={project.id} projectId={project.id}/>
+      <nav className="jump" aria-label="Project sections">
+        <a href="#papers">Documents</a><a href="#questions">Questions</a>
+        <a href="#plan">Plan</a><a href="#data">Data &amp; experiments</a>
+      </nav>
+      <div id="papers"><Documents key={project.id} projectId={project.id}/></div>
+      <div id="questions"><ResearchAnswers key={project.id} projectId={project.id}/></div>
+      <div id="plan"><ResearchPlans key={project.id} projectId={project.id}/></div>
+      <div id="data"><Datasets key={project.id} projectId={project.id}/></div>
     </> : <p role="status">Loading project…</p>}
   </main>
 }

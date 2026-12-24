@@ -71,6 +71,7 @@ export default function ResearchPlans({projectId}){
     {error && <p role="alert">{error}</p>}
     <div aria-live="polite">
       {!runs && !error && <p>Loading saved plans…</p>}
+    {runs?.length===0 && <p className="hint">Your first plan and review steps will appear here.</p>}
       {runs?.map((run,i)=><PlanRun key={run.id} run={run} latest={i===0}/>)}
     </div>
   </div>

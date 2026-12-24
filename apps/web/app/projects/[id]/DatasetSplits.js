@@ -95,6 +95,8 @@ export default function DatasetSplits({projectId,datasets}){
     <button disabled={!splits||busy}>Import fixed split</button>
     {error && <p role="alert">{error}</p>}
     <div aria-live="polite">
+      {!splits && !error && <p role="status">Loading splits…</p>}
+      {splits?.length===0 && <p className="hint">Create or import a split to register an experiment.</p>}
       {splits?.map((split,i)=><SplitSummary key={split.id} split={split} url={url} latest={i===0}
         filename={datasets.find(d=>d.version===split.source_sha256)?.filename}/>)}
     </div>

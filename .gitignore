@@ -5,3 +5,9 @@ node_modules/
 .next/
 .env
 researchforge.db
+.env.*
+!.env.example
+*.db-*
+*.sqlite*
+*.pem
+*.key

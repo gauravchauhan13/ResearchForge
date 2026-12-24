@@ -56,6 +56,7 @@ export default function ResearchAnswers({projectId}){
     {error && <p role="alert">{error}</p>}
     <div aria-live="polite">
       {!history && !error && <p>Loading saved answers…</p>}
+    {history?.length===0 && <p className="hint">No saved answers yet. Ask a question about an uploaded paper.</p>}
       {history?.map(item=>
         <div className="answer" key={item.id}>
           <small>{labels[item.status]}</small>

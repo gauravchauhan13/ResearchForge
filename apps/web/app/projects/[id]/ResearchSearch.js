@@ -35,7 +35,7 @@ export default function ResearchSearch({projectId,documents}){
           readOnly={busy} onChange={()=>{setResults(null);setError('')}}/>
         <button disabled={busy}>{busy?'Searching…':'Search'}</button>
       </div>
-    </> : <p>{documents.length?'These PDFs have no extractable text. Upload a PDF with selectable text.':'Upload a PDF below to search its pages.'}</p>}
+    </> : <p>{documents.length?'These PDFs have no extractable text. Upload a PDF with selectable text.':'Upload a PDF above to search its pages.'}</p>}
     {error && <p role="alert">{error}</p>}
     <div aria-live="polite">
       {results?.length===0 && <p>No matching pages. Try another keyword.</p>}

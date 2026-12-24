@@ -46,7 +46,6 @@ export default function Documents({projectId}){
   }
 
   return <>
-  {documents && <ResearchSearch key={documents.length} projectId={projectId} documents={documents}/>}
   <form onSubmit={upload}>
     <h2>Research documents</h2>
     <label>Choose one PDF (up to 8 MiB)
@@ -56,7 +55,7 @@ export default function Documents({projectId}){
     {error && <p role="alert">{error}</p>}
     <div aria-live="polite">
       {!documents && !error && <p>Loading documents…</p>}
-      {documents?.length===0 && <p>No documents uploaded yet.</p>}
+      {documents?.length===0 && <p>Upload a paper with selectable text to search its pages and cite evidence.</p>}
       {documents?.map(doc=>
         <div className="document" key={doc.id}>
           <strong>{doc.filename}</strong>
@@ -65,5 +64,6 @@ export default function Documents({projectId}){
       )}
     </div>
   </form>
+  {documents?.length>0 && <ResearchSearch key={documents.length} projectId={projectId} documents={documents}/>}
   </>
 }

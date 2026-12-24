@@ -1,10 +1,10 @@
 *{box-sizing:border-box}
-body{background:#f6f6ef;color:#163934;font:16px/1.5 system-ui;margin:0}
-main{width:min(1050px,90%);margin:auto}
-header{display:flex;justify-content:space-between;align-items:center;padding:26px 0;border-bottom:1px solid #baccc2}
-b{font-size:21px}small{font:12px monospace;letter-spacing:1px}
-h1{font:clamp(48px,7vw,82px) Georgia;margin:40px 0}
-section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:6%;padding-bottom:80px;align-items:start}
+body{background:#f5f7f3;color:#163934;font:16px/1.5 system-ui;margin:0}
+main{width:min(1080px,92%);margin:auto;padding-bottom:64px}
+
+small{font:12px monospace;letter-spacing:1px}
+h1{font:clamp(40px,6vw,68px)/1.08 Georgia;letter-spacing:-.04em;margin:12px 0 22px}
+.workspace{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:28px;padding-bottom:80px;align-items:start}
 form,article,.plans{background:white;border:1px solid #d7ded7;border-radius:16px;padding:26px;overflow-wrap:anywhere}
 .plans{margin-bottom:16px}
 .plans>p:not([role]),.plans cite{font-size:14px;color:#47655e}
@@ -31,7 +31,7 @@ a{color:inherit}
 .project-card:is(:hover,:focus-visible) h3{text-decoration:underline}
 .project-detail{overflow-wrap:anywhere}
 .project-detail article{white-space:pre-wrap}
-.project-detail form{margin-bottom:48px}
+.project-detail form{margin-bottom:16px}
 .experiments form{padding:0;border:none;margin:16px 0 0}
 .experiments .constraints>div{display:contents}
 .experiments dt::first-letter{text-transform:uppercase}
@@ -61,13 +61,61 @@ h2{margin-top:0;font-size:21px}h3{margin:8px 0}
 label{font-weight:600;font-size:14px}
 input,textarea,button,select{display:block;width:100%;font:16px system-ui;border-radius:8px;padding:13px;border:1px solid #b7c7bf;margin:7px 0 20px}
 button{background:#145947;color:white;cursor:pointer;margin-bottom:0}
-button:hover{background:#103c33}button:disabled{opacity:.6}
+button:hover{background:#103c33}button:disabled{opacity:.6;cursor:default}
 [role=alert]{color:#943518;margin-bottom:0}
 
-.sign-in{width:min(410px,90%);padding:12vh 0}
-.sign-in form{margin-top:24px;padding:32px}
-.sign-in h1{font-size:44px;margin:0 0 28px}
+
+:focus-visible{outline:3px solid #23806c;outline-offset:3px}
+textarea{resize:vertical}
+input,textarea,select,button{min-width:0;max-width:100%}
+input,textarea,select{color:inherit;background:white}
+button{font-weight:600}
+input[type=file]{background:#f5f7f3;padding:10px}
+input::file-selector-button{font:inherit;font-size:14px;background:white;border:1px solid #b7c7bf;border-radius:6px;padding:7px 10px;cursor:pointer;margin-right:12px}
+small,.back,.jump a{color:#246e59;font-weight:600}
+small{text-transform:uppercase}
+[role=alert]{background:#fff1e9;padding:12px 16px;border-radius:8px;overflow-wrap:anywhere}
+.masthead,.intro{background:#103c33;color:#fff}
+.account,.brand,.jump{display:flex;align-items:center;flex-wrap:wrap;gap:14px}
+.account{width:min(1080px,92%);margin:auto;padding:16px 0;font-size:14px;overflow-wrap:anywhere}
+.brand{margin-right:auto;font-size:20px;letter-spacing:-.6px;font-weight:650;text-decoration:none;gap:10px}
+.brand svg{color:#96e5bc}
+.account button{width:auto;margin:0;padding:8px 14px;font-size:14px;background:transparent;border-color:#7aaa97}
+.account button:hover{background:#246e59}
+.sign-in{width:min(900px,92%);min-height:100svh;display:grid;grid-template-columns:1.05fr 1fr;align-content:center;padding:28px 0}
+.intro,.sign-in form{padding:clamp(28px,5vw,54px)}
+.intro{border-radius:20px 0 0 20px;background:linear-gradient(145deg,#0d342d,#165b4a)}
+.headline{font:clamp(38px,5vw,56px)/1.04 Georgia;letter-spacing:-.04em;margin:72px 0 22px}
+.intro p:last-child{color:#d1e9de;margin-bottom:0;max-width:32ch}
+.sign-in form{border-radius:0 20px 20px 0}
+.sign-in h1{font-size:44px;margin:8px 0 28px}
 .sign-in button{margin-top:22px}
-.account{width:min(1050px,90%);margin:16px auto 0;display:flex;align-items:center;justify-content:flex-end;gap:14px;flex-wrap:wrap;color:#47655e;font-size:14px;overflow-wrap:anywhere}
-.account button{width:auto;margin:0;padding:7px 14px;font-size:14px;background:transparent;color:#145947}
-.account button:hover{background:#e5eee7}
+.eyebrow,.back{display:inline-block;margin-top:36px}
+.lead{color:#47655e;margin:-8px 0 32px}
+.count,.arrow{background:#dff1e6;padding:4px 10px;border-radius:20px;font:600 14px system-ui;vertical-align:middle}
+.arrow{float:right;font-size:18px}
+.empty{background:#edf3ed;padding:28px;border:1px dashed #9db7ac;border-radius:16px}
+.empty p{margin-bottom:0;color:#47655e}
+.workspace>*{min-width:0}
+.project-card article{transition:box-shadow .15s}
+.project-card:hover article{box-shadow:0 5px 18px #103c3312}
+.jump{position:sticky;top:0;z-index:1;background:#f5f7f3;padding:12px 0;gap:8px 20px;margin-bottom:16px;border-bottom:1px solid #becfc4}
+.jump a{font-size:14px;text-underline-offset:4px}
+.project-detail>div[id]{scroll-margin-top:92px}
+@media(max-width:700px){
+  .sign-in,.workspace{grid-template-columns:100%}
+  .intro{border-radius:16px 16px 0 0}
+  .sign-in form{border-radius:0 0 16px 16px}
+  .headline{margin:22px 0 10px;font-size:34px}
+  .headline br{display:none}
+  .intro,.sign-in form,article,form,.plans{padding:18px}
+  .workspace>div:has(.project-card){grid-row:1}
+  .account{gap:10px}
+  .account span:not([role]){max-width:24vw}
+  .jump{position:static;gap:12px}
+  .project-detail>div[id]{scroll-margin-top:12px}
+  .constraints{grid-template-columns:minmax(0,42%) minmax(0,1fr);gap:8px}
+  .search-bar{flex-wrap:wrap}
+  .search-bar button{width:100%}
+  .datasets th,.datasets td{padding:6px 3px;font-size:13px}
+}

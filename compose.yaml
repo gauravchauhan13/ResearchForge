@@ -1,12 +1,42 @@
 services:
-  db:
-    image: postgres:16-alpine
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
     environment:
-      POSTGRES_PASSWORD: localdev
-      POSTGRES_DB: forge
-    ports:
-      - "127.0.0.1:5433:5432"
+      RESEARCHFORGE_ORIGIN: ${RESEARCHFORGE_ORIGIN:-http://localhost:3000}
+      RESEARCH_LLM_URL: ${RESEARCH_LLM_URL:-}
+      RESEARCH_LLM_MODEL: ${RESEARCH_LLM_MODEL:-}
+      RESEARCH_LLM_KEY: ${RESEARCH_LLM_KEY:-}
     volumes:
-      - data:/var/lib/postgresql/data
+      - registry:/data
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1',8000),2).close()"]
+      interval: 10s
+      timeout: 4s
+      retries: 6
+      start_period: 15s
+
+  web:
+    build: ./apps/web
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:3000"
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/auth/session').then(r=>process.exit(r.status===401?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 6s
+      retries: 4
+
 volumes:
-  data:
+  registry:

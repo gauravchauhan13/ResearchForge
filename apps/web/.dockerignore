@@ -1,0 +1,13 @@
+**
+!package.json
+!pnpm-lock.yaml
+!next.config.mjs
+!app/
+**/.env*
+**/*.db*
+**/*.pem
+**/*.key
+**/__pycache__
+**/*.zip
+**/*.sqlite*
+**/node_modules

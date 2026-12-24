@@ -47,9 +47,10 @@ export default function Workspace(){
   }
 
   return <main>
-    <header><b>◈ ResearchForge</b><small>01 / WORKSPACE</small></header>
+    <small className="eyebrow">Workspace</small>
     <h1>Projects</h1>
-    <section>
+    <p className="lead">Open a saved project or start with a goal and device constraints.</p>
+    <section className="workspace">
       <form onSubmit={save}>
         <h2>New project</h2>
         <label>Project name<input name="name" required maxLength={100} placeholder="RoadGuard"/></label>
@@ -60,15 +61,16 @@ export default function Workspace(){
           <label>Max model size (MB)<input name="max_model_size_mb" type="number" min="0" step="any" placeholder="Optional"/></label>
         </div>
         <button disabled={!projects||saving}>{saving?'Saving…':'Create project →'}</button>
-        <p role="alert">{error}</p>
+        {projects && error && <p role="alert">{error}</p>}
       </form>
       <div aria-live="polite">
-        <h2>Saved projects · {projects?.length ?? '…'}</h2>
-        {projects?.length===0 && <p>Your first project will appear here.</p>}
+        <h2>Saved projects {projects && <span className="count">{projects.length}</span>}</h2>
+        {!projects && (error ? <p role="alert">{error} <a href="/">Try again</a></p> : <p role="status">Loading projects…</p>)}
+        {projects?.length===0 && <div className="empty"><h3>No saved projects yet</h3><p>Create a project to upload papers, inspect datasets and track experiments.</p></div>}
         {projects?.map(p=>
           <Link className="project-card" key={p.id} href={`/projects/${p.id}`}>
             <article>
-              <small>PROJECT / {p.id} →</small><h3>{p.name}</h3>{p.goal}
+              <small>Project #{p.id}</small><span className="arrow" aria-hidden="true">↗</span><h3>{p.name}</h3>{p.goal}
               <ProjectConstraints project={p}/>
             </article>
           </Link>
