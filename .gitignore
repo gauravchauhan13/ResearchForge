@@ -1,12 +1,13 @@
 .venv/
+.vercel/
 __pycache__/
 .pytest_cache/
 node_modules/
 .next/
 .env
-researchforge.db
 .env.*
 !.env.example
+researchforge.db
 *.db-*
 *.sqlite*
 *.pem

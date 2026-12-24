@@ -11,7 +11,7 @@ from threading import BoundedSemaphore
 from fastapi import HTTPException
 from starlette.requests import ClientDisconnect
 
-from . import reproducibility
+from . import db as db_mod, reproducibility
 from .experiments import Artifact, SHA256, now
 
 
@@ -30,8 +30,8 @@ class Declaration(Artifact):
 def database_errors():
     try:
         yield
-    except sqlite3.OperationalError as exc:
-        if getattr(exc, "sqlite_errorcode", 0) & 0xff not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+    except db_mod.DATABASE_ERRORS as exc:
+        if isinstance(exc, sqlite3.OperationalError) and getattr(exc, "sqlite_errorcode", 0) & 0xff not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
             raise
         raise HTTPException(503, "Database busy. Retry shortly.", headers={"Retry-After": "1"}) from exc
 

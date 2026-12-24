@@ -1,5 +1,6 @@
 const container=process.env.RF_CONTAINER_BUILD==='1'
 const api=container?'http://api:8000':'http://127.0.0.1:8000'
+const onVercel=process.env.VERCEL==='1'
 
 export default {
   ...(container?{output:'standalone'}:{}),
@@ -17,6 +18,7 @@ export default {
     ]
   },
   async rewrites() {
+    if(onVercel) return []
     return [
       {source:'/api/auth/:action',destination:api+'/auth/:action'},
       {source:'/api/projects',destination:api+'/projects'},

@@ -11,6 +11,8 @@ from contextlib import closing
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
+from . import db as db_mod
+
 
 COOKIE = "rf_session"
 LIFETIME = 12 * 3600
@@ -58,7 +60,7 @@ def digest(token):
 
 
 def sign_in(db, credentials):
-    row = db.execute("SELECT * FROM accounts WHERE username=?", (credentials.username,)).fetchone()
+    row = db.execute("SELECT * FROM accounts WHERE LOWER(username)=LOWER(?)", (credentials.username,)).fetchone()
     now = int(time.time())
     if row and row["retry_after"] > now:
         return None
@@ -79,6 +81,11 @@ def sign_in(db, credentials):
 def check_origin(request):
     configured = os.getenv("RESEARCHFORGE_ORIGIN")
     allowed = {configured} if configured else {"http://localhost:3000", "http://127.0.0.1:3000"}
+    if os.getenv("VERCEL"):
+        for var in ("VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
+            host = os.getenv(var)
+            if host:
+                allowed.add(f"https://{host}")
     origin = request.headers.get("origin")
     if request.method == "POST" and ((origin is not None and origin not in allowed)
                                      or request.headers.get("sec-fetch-site") == "cross-site"):
@@ -120,6 +127,6 @@ if __name__ == "__main__":
     try:
         with closing(main.connect()) as db, db:
             provision(db, credentials, args.claim_legacy)
-    except sqlite3.IntegrityError:
+    except db_mod.INTEGRITY_ERRORS:
         parser.error("Account already exists.")
     print("Account created.")

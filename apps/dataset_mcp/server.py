@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-import sqlite3
+import os
 from contextlib import closing
 from typing import Annotated
 
@@ -10,6 +10,8 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import Tool, ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
+
+from apps.api.db import ALL_DB_ERRORS, connect as db_connect
 
 
 server = Server("ResearchForge datasets")
@@ -127,7 +129,9 @@ async def call_tool(name, arguments):
     args = TOOLS[name].model_validate(arguments)
     project_id = args.project_id
     try:
-        with closing(sqlite3.connect("file:researchforge.db?mode=ro", uri=True)) as db:
+        db_url = os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL")
+        target = db_url if db_url else "researchforge.db"
+        with closing(db_connect(target, readonly=True)) as db:
             db.execute("BEGIN")
             if not db.execute("SELECT 1 FROM projects WHERE id = ?", (project_id,)).fetchone():
                 raise ValueError("Project not found.")
@@ -138,7 +142,7 @@ async def call_tool(name, arguments):
                                lookup(db, project_id, args.second_version))
             rows = db.execute(SELECT_REPORT + " ORDER BY id DESC", (project_id,))
             return {"datasets": [report(row) for row in rows]}
-    except sqlite3.Error as exc:
+    except ALL_DB_ERRORS as exc:
         raise ValueError("Cannot read the dataset database. Check the working directory and FastAPI setup.") from exc
 
 

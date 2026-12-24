@@ -13,25 +13,25 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from pypdf import PdfReader
 
-from . import artifacts, auth, evidence, experiments, reproducibility
+from . import artifacts, auth, db as db_mod, evidence, experiments, reproducibility
 from .answers import answer_question
 from .datasets import MAX_DETECTION_UPLOAD, MAX_UPLOAD, inspect_archive
 from .planning import create_run
 from .research import WORD, search_pages
 from .splits import PARTS, FixedSettings, SplitRequest, build_manifest, checked_manifest, export_zip, fingerprint
 
-DATABASE = "researchforge.db"
+DATABASE = os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or "researchforge.db"
 
 
 def connect():
-    db = sqlite3.connect(DATABASE)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA foreign_keys = ON")
-    return db
+    return db_mod.connect(DATABASE)
 
 
 def migrate_projects():
     with closing(connect()) as db, db:
+        if db_mod.is_postgres_target(DATABASE):
+            db_mod.migrate_postgres(db)
+            return
         db.execute("BEGIN IMMEDIATE")
         db.execute("""CREATE TABLE IF NOT EXISTS projects (
             id INTEGER PRIMARY KEY,
@@ -158,7 +158,7 @@ async def login(request: Request, response: Response):
     if not token:
         raise HTTPException(401, "Invalid credentials or temporarily locked. Retry in a minute.")
     response.set_cookie(auth.COOKIE, token, max_age=auth.LIFETIME, httponly=True, samesite="strict",
-                        secure=os.getenv("RESEARCHFORGE_ORIGIN", "").startswith("https://"))
+                        secure=os.getenv("RESEARCHFORGE_ORIGIN", "").startswith("https://") or os.getenv("VERCEL") == "1")
     return {"username": credentials.username}
 
 
@@ -398,8 +398,8 @@ def create_manifest(project_id: int, experiment_id: UUID,
     try:
         with closing(connect()) as db, db:
             return reproducibility.create(db, project_id, str(experiment_id), metadata)
-    except sqlite3.OperationalError as exc:
-        if exc.sqlite_errorcode not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+    except db_mod.DATABASE_ERRORS as exc:
+        if isinstance(exc, sqlite3.OperationalError) and exc.sqlite_errorcode not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
             raise
         raise HTTPException(503, "Database busy. Retry saving the manifest.", headers={"Retry-After": "1"}) from exc
 

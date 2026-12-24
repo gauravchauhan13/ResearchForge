@@ -115,7 +115,8 @@ def records(db, project_id, experiment_id=None):
         sql += " AND e.id=?"
         args.append(experiment_id)
     items = []
-    for row in db.execute(sql + " ORDER BY e.rowid DESC", args):
+    order = "e.seq DESC" if getattr(db, "is_postgres", False) else "e.rowid DESC"
+    for row in db.execute(sql + f" ORDER BY {order}", args):
         history = json.loads(row["history"])
         items.append({"specification": json.loads(row["specification"]), "history": history,
                       "status": history[-1]["status"], "created_at": history[0]["at"],

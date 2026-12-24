@@ -1,6 +1,6 @@
 """Local read-only access to ResearchForge via MCP over stdio."""
 
-import sqlite3
+import os
 from contextlib import closing, contextmanager
 from typing import Annotated
 
@@ -9,6 +9,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
+from apps.api.db import ALL_DB_ERRORS, connect as db_connect
 from apps.api.research import search_pages
 
 
@@ -38,13 +39,15 @@ class DocumentPage(Citation):
 
 @contextmanager
 def project_database(project_id: int):
+    db_url = os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL")
     try:
         # The FTS index is connection-local. Only the main database must be read-only.
-        with closing(sqlite3.connect("file:researchforge.db?mode=ro", uri=True)) as db:
+        target = db_url if db_url else "researchforge.db"
+        with closing(db_connect(target, readonly=True)) as db:
             if not db.execute("SELECT 1 FROM projects WHERE id = ?", (project_id,)).fetchone():
                 raise ValueError("Project not found.")
             yield db
-    except sqlite3.Error as exc:
+    except ALL_DB_ERRORS as exc:
         raise ValueError("Cannot read the research database. Check the working directory and run FastAPI setup.") from exc
 
 

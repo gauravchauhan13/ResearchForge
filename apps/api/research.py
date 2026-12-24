@@ -18,24 +18,27 @@ def search_pages(db: sqlite3.Connection, project_id: int, query: str):
         raise HTTPException(422, "Enter at least one word or number.")
 
     # Keep BM25 statistics scoped to this project, including PDFs uploaded before search existed.
-    try:
-        db.execute("""CREATE VIRTUAL TABLE temp.page_search USING fts5(
-            document_id UNINDEXED, filename UNINDEXED, page_number UNINDEXED, text
-        )""")
-    except sqlite3.OperationalError as exc:
-        if "no such module: fts5" not in str(exc):
-            raise
+    if getattr(db, "is_postgres", False):
         rows = scan_pages(db, project_id, terms)
     else:
-        db.execute("INSERT INTO page_search " + PAGES, (project_id,))
-        # Only literal words enter MATCH, even when the user types FTS operators.
-        match = " OR ".join(f'"{word}"' for word in sorted(terms))
-        rows = db.execute("""
-            SELECT document_id, filename, page_number,
-                   snippet(page_search, 3, '', '', '…', 30) AS excerpt
-            FROM page_search WHERE page_search MATCH ?
-            ORDER BY bm25(page_search), document_id, page_number LIMIT 20
-        """, (match,))
+        try:
+            db.execute("""CREATE VIRTUAL TABLE temp.page_search USING fts5(
+                document_id UNINDEXED, filename UNINDEXED, page_number UNINDEXED, text
+            )""")
+        except sqlite3.OperationalError as exc:
+            if "no such module: fts5" not in str(exc):
+                raise
+            rows = scan_pages(db, project_id, terms)
+        else:
+            db.execute("INSERT INTO page_search " + PAGES, (project_id,))
+            # Only literal words enter MATCH, even when the user types FTS operators.
+            match = " OR ".join(f'"{word}"' for word in sorted(terms))
+            rows = db.execute("""
+                SELECT document_id, filename, page_number,
+                       snippet(page_search, 3, '', '', '…', 30) AS excerpt
+                FROM page_search WHERE page_search MATCH ?
+                ORDER BY bm25(page_search), document_id, page_number LIMIT 20
+            """, (match,))
 
     results = []
     for document_id, filename, page_number, excerpt in rows:
