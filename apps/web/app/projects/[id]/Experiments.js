@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react'
+import {useEffect, useRef, useState} from 'react'
 import ArtifactIntegrity from './ArtifactIntegrity'
 
 function post(url,data){
@@ -34,6 +34,72 @@ const declarationLabels={
   hardware:'Hardware',execution_reference:'External run reference'
 }
 
+function EvidenceDownload({manifest,base}){
+  const {experiment_id:id,revision,reported_result:report}=manifest
+  const [status,setStatus]=useState('')
+  const [error,setError]=useState('')
+  const pending=useRef(null)
+  useEffect(()=>()=>pending.current?.abort(),[])
+
+  async function download(event){
+    const button=event.currentTarget
+    const controller=new AbortController()
+    pending.current=controller
+    // A collapsed experiment remains mounted when another is registered.
+    const cancelHidden=()=>{
+      if(button.closest('details:not([open])')){
+        controller.abort()
+        setStatus('')
+      }
+    }
+    document.addEventListener('toggle',cancelHidden,true)
+    setError('')
+    setStatus('Preparing evidence…')
+    try {
+      const response=await fetch(`${base}/evidence-bundle?revision=${revision}`,{
+        signal:controller.signal,cache:'no-store'
+      })
+      if(!response.ok){
+        const issue=await response.json().catch(()=>null)
+        throw Error(typeof issue?.detail==='string'?issue.detail:`Evidence export failed (HTTP ${response.status}).`)
+      }
+      const name=`experiment-evidence-${id}-r${revision}.zip`
+      if(response.headers.get('content-type')!=='application/zip' ||
+         response.headers.get('content-disposition')!==`attachment; filename="${name}"`){
+        throw Error('Unexpected evidence download. Reload the project and retry.')
+      }
+      const blob=await response.blob()
+      cancelHidden()
+      if(controller.signal.aborted || !button.isConnected) return
+      const link=document.createElement('a')
+      link.href=URL.createObjectURL(blob)
+      link.download=name
+      link.click()
+      setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+      setStatus(`Evidence download started for revision ${revision}.`)
+    } catch(err){
+      if(controller.signal.aborted) return
+      setStatus('')
+      setError(err.message)
+    } finally {
+      document.removeEventListener('toggle',cancelHidden,true)
+    }
+  }
+
+  return <div>
+    <h3>Portable evidence · revision {revision}</h3>
+    <p>Includes this snapshot, its reported data and all verification attempts for this revision at export time.
+      Later exports may include new attempts. No dataset or model files are included.</p>
+    {!report.imported_at ? <p>No result was imported when this revision was saved.</p> :
+      report.metrics ? <Fields values={report.metrics}/> : <p>This revision did not capture reported metrics.</p>}
+    {report.artifacts?.length>0 && <p>Unverified means no attempt was recorded. Unavailable means a check could not finish.
+      Only a completed comparison can report a mismatch.</p>}
+    <button type="button" disabled={status==='Preparing evidence…'} onClick={download}>Download evidence bundle</button>
+    <div role="status">{status}</div>
+    {error && <p role="alert">{error}</p>}
+  </div>
+}
+
 function Snapshot({value,base}){
   const {local,split,specification:spec,declared,reported_result:reported,completeness}=value
   return <>
@@ -57,6 +123,7 @@ function Snapshot({value,base}){
       [key,v==null?'Missing':typeof v==='object'?JSON.stringify(v):v]))}/>
     <p>{completeness.missing.length?`Missing fields: ${completeness.missing.join(', ')}`:
       'All tracked fields are present. Reproduction has not been tested.'}</p>
+    <EvidenceDownload key={`export-${base}/${value.revision}`} base={base} manifest={value}/>
     {reported.artifacts?.length
       ? <ArtifactIntegrity key={`${base}/${value.revision}`} base={base} manifest={value}/>
       : <p>No artifacts declared in this revision.</p>}
@@ -78,7 +145,12 @@ function Reproducibility({base,initial}){
     try {
       const response=await fetch(`${url}?revision=${revision}`)
       if(!response.ok) throw Error('Could not retrieve this revision.')
-      setShown(await response.json())
+      const snapshot=await response.json()
+      if(snapshot.revision!==revision ||
+         base!==`/api/projects/${snapshot.project_id}/experiments/${snapshot.experiment_id}`){
+        throw Error('Unexpected manifest identity. Reload the project and retry.')
+      }
+      setShown(snapshot)
     } catch(err){setError(err.message)} finally {setBusy(false)}
   }
 

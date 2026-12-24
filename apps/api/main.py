@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from pypdf import PdfReader
 
-from . import artifacts, experiments, reproducibility
+from . import artifacts, evidence, experiments, reproducibility
 from .answers import answer_question
 from .datasets import MAX_DETECTION_UPLOAD, MAX_UPLOAD, inspect_archive
 from .planning import create_run
@@ -369,6 +369,18 @@ def verification_history(project_id: int, experiment_id: UUID, revision: int = Q
         name = f"evidence-{experiment_id}-r{revision}-{verification_id or 'history'}.json"
         headers["Content-Disposition"] = f'attachment; filename="{name}"'
     return JSONResponse(value, headers=headers)
+
+
+@app.get("/projects/{project_id}/experiments/{experiment_id}/evidence-bundle")
+def download_evidence(project_id: int, experiment_id: UUID, revision: int = Query(gt=0, lt=2**63)):
+    with artifacts.database_errors():
+        get_project(project_id)
+        with closing(connect()) as db:
+            content = evidence.export(db, (project_id, str(experiment_id), revision))
+    name = f"experiment-evidence-{experiment_id}-r{revision}.zip"
+    return Response(content, media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store",
+    })
 
 
 @app.get("/projects/{project_id}/experiments/{experiment_id}/bundle")

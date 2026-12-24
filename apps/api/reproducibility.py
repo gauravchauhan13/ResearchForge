@@ -132,6 +132,9 @@ def snapshot(row, project_id, experiment_id, metadata):
     artifacts = result["artifacts"] if result else None
     reported = {"environment": environment, "artifacts": artifacts,
                 "artifact_bytes_verified": False, "imported_at": row["imported_at"]}
+    if result:
+        # Historical snapshots without metrics must never be backfilled from a live result.
+        reported["metrics"] = result["metrics"]
     missing = [key for key, value in supplied.items() if value is None]
     missing.extend(f"environment.{k}" for k, v in environment.items() if v is None)
     if not artifacts:

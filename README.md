@@ -240,7 +240,7 @@ Project scoping checks the links between experiments, splits and datasets. There
 | `dataset`, `split` | Dataset ID, filename and ZIP version. Split ID, algorithm, seed, proportions and ordered classes |
 | `local` | Recomputed dataset, configuration and split hashes plus `partitions.train`, `partitions.validation` and `partitions.test`, each with count and SHA-256 |
 | `declared` | Repository HTTP(S) URL without credentials, query or fragment, full lowercase Git commit (40 or 64 hex digits), architecture, flat model configuration (up to 64 scalar values), dependencies (up to 256 package-to-version strings), hardware and execution reference |
-| `reported_result` | Imported Python, framework and accelerator strings under `environment`, reported artifact names and SHA-256 values, local import time and `artifact_bytes_verified: false` |
+| `reported_result` | Imported Python, framework and accelerator strings under `environment`, reported artifact names and SHA-256 values, local import time and `artifact_bytes_verified: false`. New post-import snapshots also capture reported `metrics`. Earlier revisions remain unchanged. |
 | `completeness` | `missing` lists absent declarations, environment fields, artifacts, empty partitions and missing detection image size. `metadata_complete` only means that checklist has no gaps |
 
 For example, before result import, the `reported_result` section is
@@ -321,6 +321,45 @@ Schema version 1 stores `verification_id`, `project_id`, `experiment_id`, `manif
 - Use a trusted local instance. Project scoping does not authenticate a caller. SQLite and exported JSON are unsigned and can be modified outside the application. Retain original files and independently trusted declarations separately. Attempts accumulate without a retention limit. Each history request loads the entire revision, so disk use and response memory grow with the number of attempts.
 
 Both historical RoadGuard pilot result formats support checks of `best.pt` and `evaluation.json` without editing the result or supplying declared sizes. Checks require an explicit manifest revision and manual file selection. No Kaggle access is involved.
+
+### Portable experiment evidence (schema 1)
+
+Open a project's experiment, select a saved reproducibility revision and choose **Download evidence bundle**. Any saved revision is eligible, even before result import. The existing completed experiment ZIP at `/bundle` remains separate.
+
+The local API accepts `GET /projects/{project_id}/experiments/{experiment_id}/evidence-bundle?revision=N`. A positive revision is required. For example, in PowerShell from the repository root with the API running:
+
+```powershell
+$project = Read-Host 'Project ID'
+$experiment = Read-Host 'Experiment UUID'
+$revision = Read-Host 'Saved revision number'
+$zip = "experiment-evidence-$experiment-r$revision.zip"
+Invoke-WebRequest -Uri "http://127.0.0.1:8000/projects/$project/experiments/$experiment/evidence-bundle?revision=$revision" -OutFile $zip
+.\.venv\Scripts\python.exe -I -S apps\api\validate_evidence.py $zip
+.\.venv\Scripts\python.exe -I -S apps\api\validate_evidence.py $zip --json
+```
+
+Recipients can take a trusted copy of `apps/api/validate_evidence.py` and run `python -I -S validate_evidence.py FILE.zip` offline with Python 3.11+ and its standard library. No database, package installation, extraction or model loading is involved. Exit 0 indicates internal consistency, 1 invalid content, 2 unreadable input or incorrect usage.
+
+| Entry | Contents |
+| --- | --- |
+| `bundle.json` | Schema version, project, experiment, revision, canonical manifest SHA-256, UTC export time, snapshot method, attempt count, highest visible verification ID (null when empty), result state and missing fields |
+| `manifest.json` | Immutable snapshot including original specification, seeds, dataset and split fingerprints, configuration, partition hashes, declarations and captured report |
+| `reported-result.json` | Revision identity, state, metrics, execution environment, artifact declarations and import time from that snapshot alone |
+| `artifact-verifications.json` | Per-declaration summary and complete revision history in descending verification ID order, including earlier mismatches |
+| `README.txt` | Evidence interpretation and limitations |
+| `checksums.json` | Each other filename mapped to its exact byte count (`size_bytes`) and lower-case SHA-256 (`sha256`). The index excludes itself and ZIP container metadata. |
+
+JSON uses sorted keys, compact UTF-8 encoding and finite numbers. The validator checks the index, identities, configuration fingerprint, declaration associations, outcomes and summaries. A result state of `captured` includes reported metrics. Both `not_imported` and `metrics_not_captured` use null metrics. The latter preserves a historical import whose snapshot omitted scores. Export never consults the current result to fill gaps.
+
+Export uses one read-only SQLite transaction. The first snapshot read fixes visibility. The timestamp describes export time and the highest ID describes this revision only. Later attempts can appear in another export of the same immutable revision. Its original `artifact_bytes_verified` flag never changes. An unverified declaration has no attempt, an unavailable attempt has no completed digest, and a missing checksum prevents comparison. A mismatch requires two different digests.
+
+**Limits and sharing.** Exactly six fixed, uncompressed regular entries, up to 1 MiB each, 2 MiB total payload, 2 MiB plus 4096 bytes for the archive, 32 artifact declarations and 500 verification attempts. Excess history or size fails with HTTP 413 without truncation. Inconsistent evidence or detected sensitive metadata fails with 409 without rewriting the fingerprint. Missing or out-of-project revisions return 404. Project scoping provides no authentication.
+
+Keep the original ZIP intact. The v1 validator requires matching local and central headers, contiguous entries and a single ZIP directory without comments or extra fields. Repacking can fail these checks. Import must precede or coincide with snapshot creation, and verification times must fall between creation and export inclusive. A machine clock adjustment can cause a chronology check to fail.
+
+The exporter reads stored metadata only. It never adds datasets, models, database files or machine environment variables. It blocks recognizable absolute paths, common credential patterns and URLs with credentials, queries or fragments. These checks can miss private free text or reject harmless strings. Review objectives, filenames, settings and other declarations before saving or sharing. Correct sensitive declarations in a new revision where possible.
+
+Checksums are unsigned. Anyone able to replace the payloads and index can rewrite both. Offline validation cannot check the source files, establish authenticity, prove that training occurred, confirm reported metrics or demonstrate reproducibility. Keep independently trusted originals for later comparisons.
 
 ### Download an experiment bundle
 

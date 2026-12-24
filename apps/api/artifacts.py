@@ -152,7 +152,7 @@ def save(connect, scope, item, fingerprint, measurement):
             return dict(payload, verification_id=cursor.lastrowid), status
 
 
-def read(db, scope, verification_id):
+def read(db, scope, verification_id, *, max_records=None):
     db.execute("BEGIN")
     items, fingerprint = declarations(db, scope)
     query = """SELECT id, payload FROM artifact_verifications
@@ -162,7 +162,13 @@ def read(db, scope, verification_id):
         query += " AND id=?"
         args = (*scope, verification_id)
     records = []
-    for row in db.execute(query + " ORDER BY id DESC", args):
+    query += " ORDER BY id DESC"
+    if max_records is not None:
+        query += " LIMIT ?"
+        args = (*args, max_records + 1)
+    for row in db.execute(query, args):
+        if max_records is not None and len(records) >= max_records:
+            raise HTTPException(413, f"Evidence bundle exceeds {max_records} attempts. No history was truncated.")
         try:
             evidence = json.loads(row["payload"])
             index = evidence["artifact_index"]
