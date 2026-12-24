@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
+from apps.api.fixture_client import signed_in_client
 
 from . import main
 from .pdf_fixture import make_pdf
@@ -51,7 +51,7 @@ def metrics(ranks):
 def evaluate():
     # Override the database before FastAPI startup and keep it isolated through shutdown.
     with TemporaryDirectory() as folder, patch.object(main, "DATABASE", Path(folder) / "evaluation.sqlite3"):
-        with TestClient(main.app) as client:
+        with signed_in_client(main.app) as client:
             project = client.post("/projects", json={
                 "name": "Synthetic evaluation", "goal": "Retrieve evidence", "target_device": "CPU",
             }).raise_for_status().json()

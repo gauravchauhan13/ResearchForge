@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from zipfile import ZipFile
 
 import pytest
-from fastapi.testclient import TestClient
+from apps.api.fixture_client import signed_in_client
 
 from apps.api import main
 from apps.api.test_datasets import archive, picture
@@ -20,7 +20,7 @@ OTHER = "/projects/2/experiments"
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DATABASE", tmp_path / "researchforge.db")
-    with TestClient(main.app) as api:
+    with signed_in_client(main.app) as api:
         for name in ("Road", "Other"):
             api.post("/projects", json={"name": name, "goal": "Inspect", "target_device": "CPU"}).raise_for_status()
         yield api
@@ -215,7 +215,7 @@ def test_result_and_status_are_independent_and_persistent(client, kind):
     assert [e["status"] for e in final["history"]] == ["proposed", "running", "completed"]
     assert all(e["at"] for e in final["history"])
     assert final["result"] == result
-    with TestClient(main.app) as reopened:
+    with signed_in_client(main.app) as reopened:
         assert reopened.get(URL).json() == [final]
 
 
@@ -247,7 +247,7 @@ def test_synthetic_workflow_and_bundle_after_restart(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DATABASE", tmp_path / "researchforge.db")
     data = archive(*[(f"{label}/{i}.png", picture((i, color, 0)))
                      for label, color in (("day", 1), ("night", 2)) for i in range(5)])
-    with TestClient(main.app) as api:
+    with signed_in_client(main.app) as api:
         api.post("/projects", json={"name": "Synthetic", "goal": "Compare", "target_device": "CPU"}).raise_for_status()
         dataset = api.post("/projects/1/datasets", files={"file": ("sample.zip", data)}).raise_for_status().json()
         split = api.post("/projects/1/splits", json={"version": dataset["version"], "seed": 23,
@@ -282,7 +282,7 @@ def test_synthetic_workflow_and_bundle_after_restart(tmp_path, monkeypatch):
         assert original.headers["content-type"] == "application/zip"
         assert original.headers["content-disposition"] == f'attachment; filename="experiment-{identifier}.zip"'
 
-    with TestClient(main.app) as restarted:
+    with signed_in_client(main.app) as restarted:
         assert restarted.get(URL).json() == [final]
         assert restarted.get(base + "/bundle").content == original.content
     with ZipFile(BytesIO(original.content)) as bundle:

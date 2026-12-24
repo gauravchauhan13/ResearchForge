@@ -3,7 +3,7 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
-from fastapi.testclient import TestClient
+from apps.api.fixture_client import signed_in_client
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
@@ -14,7 +14,7 @@ from apps.api.test_datasets import archive, picture
 def test_dataset_tools_over_stdio(tmp_path, monkeypatch):
     database = tmp_path / "researchforge.db"
     monkeypatch.setattr(main, "DATABASE", database)
-    with TestClient(main.app) as api:
+    with signed_in_client(main.app) as api:
         for name in ("RoadGuard", "Private", "Empty"):
             api.post("/projects", json={"name": name, "goal": "Inspect", "target_device": "CPU"}).raise_for_status()
 

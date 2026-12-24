@@ -2,7 +2,7 @@ import sqlite3
 from contextlib import closing
 
 import pytest
-from fastapi.testclient import TestClient
+from apps.api.fixture_client import signed_in_client
 from apps.api.pdf_fixture import make_pdf
 from apps.api.main import MAX_PDF_BYTES, app
 
@@ -10,7 +10,7 @@ from apps.api.main import MAX_PDF_BYTES, app
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    with TestClient(app) as test_client:
+    with signed_in_client(app) as test_client:
         yield test_client
 
 
@@ -54,7 +54,7 @@ def test_migrate_existing_projects(tmp_path, monkeypatch):
         "id": 17, "name": "Legacy", "goal": "Detect damage",
         "target_device": "Unspecified", "max_latency_ms": None, "max_model_size_mb": None,
     }
-    with TestClient(app) as client:
+    with signed_in_client(app) as client:
         assert client.get("/projects").json() == [legacy]
         data = {"name": "New", "goal": "Test", "target_device": " CPU ",
                 "max_latency_ms": None, "max_model_size_mb": 0.5}
@@ -62,7 +62,7 @@ def test_migrate_existing_projects(tmp_path, monkeypatch):
         assert created.status_code == 201
         expected = dict(data, id=created.json()["id"], target_device="CPU")
 
-    with TestClient(app) as client:
+    with signed_in_client(app) as client:
         assert client.get("/projects/17").json() == legacy
         assert client.get("/projects").json() == [expected, legacy]
 
@@ -99,7 +99,7 @@ def create_project(client, name="Research"):
 def test_upload_and_reload(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     pdf = make_pdf("Abstract", "", "Results")
-    with TestClient(app) as client:
+    with signed_in_client(app) as client:
         project = create_project(client)
         url = f"/projects/{project}/documents"
         response = client.post(url, files={"file": ("paper.pdf", pdf, "application/pdf")})
@@ -109,7 +109,7 @@ def test_upload_and_reload(tmp_path, monkeypatch):
                     "page_count": 3, "status": "ready"}
         assert response.json() == expected
 
-    with TestClient(app) as client:
+    with signed_in_client(app) as client:
         assert client.get(url).json() == [expected]
     with closing(sqlite3.connect("researchforge.db")) as db:
         assert db.execute("SELECT pdf FROM documents WHERE id=?", (key,)).fetchone() == (pdf,)

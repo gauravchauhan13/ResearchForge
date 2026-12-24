@@ -63,3 +63,11 @@ input,textarea,button,select{display:block;width:100%;font:16px system-ui;border
 button{background:#145947;color:white;cursor:pointer;margin-bottom:0}
 button:hover{background:#103c33}button:disabled{opacity:.6}
 [role=alert]{color:#943518;margin-bottom:0}
+
+.sign-in{width:min(410px,90%);padding:12vh 0}
+.sign-in form{margin-top:24px;padding:32px}
+.sign-in h1{font-size:44px;margin:0 0 28px}
+.sign-in button{margin-top:22px}
+.account{width:min(1050px,90%);margin:16px auto 0;display:flex;align-items:center;justify-content:flex-end;gap:14px;flex-wrap:wrap;color:#47655e;font-size:14px;overflow-wrap:anywhere}
+.account button{width:auto;margin:0;padding:7px 14px;font-size:14px;background:transparent;color:#145947}
+.account button:hover{background:#e5eee7}

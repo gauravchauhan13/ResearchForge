@@ -6,7 +6,41 @@ ResearchForge is an MCP-based platform for machine learning engineering. It will
 
 - IDE: Antigravity
 - Local development: Windows (PowerShell)
-- Model training: Kaggle Notebooks
+- Model training: external execution with manual exports and result imports
+
+## Accounts and project access
+
+From the repository root, create a local account before signing in. The password prompt is hidden.
+For an existing single-owner registry, run the following once as the administrator after backing up the database.
+The flag assigns **all unowned projects** to this account. Omit it on shared databases unless that is intended.
+
+~~~powershell
+.\.venv\Scripts\python.exe -m apps.api.auth owner --claim-legacy
+~~~
+
+For each additional account run `python -m apps.api.auth username` in the activated environment.
+Use a password of 12-256 characters. No accounts are created by visiting the website.
+Existing unassigned projects stay private. Every new project belongs to its creator.
+The API returns 401 for missing sessions and 404 for another account's project.
+
+Sign in at the web address below. Sessions expire in 12 hours. Sign out to revoke the current session.
+For deployment, keep FastAPI on loopback behind Next.js, terminate HTTPS at a trusted proxy, set
+`RESEARCHFORGE_ORIGIN` in the API environment to the exact HTTPS web origin without a trailing slash,
+and disable caching of API responses. The local defaults accept localhost and 127.0.0.1 on port 3000.
+Protect the SQLite file, backups, local shell and stdio MCP servers as administrator resources.
+Local filesystem and stdio access bypass the HTTP account boundary.
+
+Before using the local PowerShell API examples below, establish a session in that shell.
+
+~~~powershell
+$login = Get-Credential -Message 'ResearchForge account'
+$body = @{username=$login.UserName; password=$login.GetNetworkCredential().Password} | ConvertTo-Json
+try {
+    Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8000/auth/login' -ContentType 'application/json' -Body $body -SessionVariable session
+} finally {
+    Remove-Variable login, body
+}
+~~~
 
 ## Current milestone
 
@@ -237,9 +271,9 @@ $body = @'
   "execution_reference": "example-run-id"
 }
 '@
-$saved = Invoke-RestMethod -Method Post -Uri $url -ContentType 'application/json' -Body $body
-Invoke-RestMethod -Uri $url
-Invoke-WebRequest -Uri "${url}?revision=$($saved.revision)&download=true" -OutFile "$experiment-r$($saved.revision).json"
+$saved = Invoke-RestMethod -WebSession $session -Method Post -Uri $url -ContentType 'application/json' -Body $body
+Invoke-RestMethod -WebSession $session -Uri $url
+Invoke-WebRequest -WebSession $session -Uri "${url}?revision=$($saved.revision)&download=true" -OutFile "$experiment-r$($saved.revision).json"
 ```
 
 - `POST /projects/{project_id}/experiments/{experiment_id}/manifest` accepts a complete set of optional declarations and returns 201. Omitted declarations become null. Each changed submission appends a revision, even for an experiment without a result.
@@ -320,12 +354,12 @@ $project = Read-Host 'Project ID'
 $experiment = Read-Host 'Experiment UUID'
 $revision = Read-Host 'Manifest revision'
 $url = "http://127.0.0.1:8000/projects/$project/experiments/$experiment/verifications?revision=$revision"
-(Invoke-RestMethod -Uri $url).summary
+(Invoke-RestMethod -WebSession $session -Uri $url).summary
 $index = Read-Host 'Artifact index'
 $file = Read-Host 'Local file'
-$check = Invoke-RestMethod -Method Post -Uri "$url&artifact_index=$index" -InFile $file -ContentType 'application/octet-stream'
+$check = Invoke-RestMethod -WebSession $session -Method Post -Uri "$url&artifact_index=$index" -InFile $file -ContentType 'application/octet-stream'
 $check
-Invoke-WebRequest -Uri "$url&verification_id=$($check.verification_id)&download=true" -OutFile "evidence-$($check.verification_id).json"
+Invoke-WebRequest -WebSession $session -Uri "$url&verification_id=$($check.verification_id)&download=true" -OutFile "evidence-$($check.verification_id).json"
 ```
 
 #### Evidence schema and limits
@@ -351,7 +385,7 @@ $project = Read-Host 'Project ID'
 $experiment = Read-Host 'Experiment UUID'
 $revision = Read-Host 'Saved revision number'
 $zip = "experiment-evidence-$experiment-r$revision.zip"
-Invoke-WebRequest -Uri "http://127.0.0.1:8000/projects/$project/experiments/$experiment/evidence-bundle?revision=$revision" -OutFile $zip
+Invoke-WebRequest -WebSession $session -Uri "http://127.0.0.1:8000/projects/$project/experiments/$experiment/evidence-bundle?revision=$revision" -OutFile $zip
 .\.venv\Scripts\python.exe -I -S apps\api\validate_evidence.py $zip
 .\.venv\Scripts\python.exe -I -S apps\api\validate_evidence.py $zip --json
 ```

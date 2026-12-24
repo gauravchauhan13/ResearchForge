@@ -4,7 +4,7 @@ from io import BytesIO
 from zipfile import ZipFile
 
 import pytest
-from fastapi.testclient import TestClient
+from apps.api.fixture_client import signed_in_client
 
 from apps.api import main
 from apps.api.splits import SplitRequest, build_manifest
@@ -18,7 +18,7 @@ SETTINGS = {"seed": 42, "train": 0.6, "validation": 0.2, "test": 0.2}
 @pytest.fixture
 def api(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DATABASE", tmp_path / "researchforge.db")
-    with TestClient(main.app) as client:
+    with signed_in_client(main.app) as client:
         for name in ("Road", "Other"):
             client.post("/projects", json={"name": name, "goal": "Detect", "target_device": "CPU"}).raise_for_status()
         yield client
@@ -44,7 +44,7 @@ def test_classification_reproducibility_and_export(api):
     url = f"{URL}/{first['id']}/export"
     exported = api.get(url).raise_for_status()
     assert exported.headers["content-type"] == "application/zip"
-    with TestClient(main.app) as reopened:
+    with signed_in_client(main.app) as reopened:
         assert reopened.get(url).content == exported.content
         assert len(reopened.get(URL).json()) == 2
     with ZipFile(BytesIO(exported.content)) as package:

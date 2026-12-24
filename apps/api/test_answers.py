@@ -2,7 +2,7 @@ import json
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
+from apps.api.fixture_client import signed_in_client
 
 from apps.api import answers, main
 from apps.api.pdf_fixture import make_pdf
@@ -15,7 +15,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("RESEARCH_LLM_MODEL", "fake")
     monkeypatch.setenv("RESEARCH_LLM_KEY", "fake-secret")
     monkeypatch.setattr(answers.httpx, "post", lambda *a, **kw: pytest.fail("Unexpected provider call"))
-    with TestClient(main.app) as api:
+    with signed_in_client(main.app) as api:
         for name in ("A", "B"):
             api.post("/projects", json={"name": name, "goal": "Test", "target_device": "CPU"}).raise_for_status()
         yield api
@@ -55,7 +55,7 @@ def test_answer_through_mcp_and_reload(client, monkeypatch):
     assert saved["citations"] == [{"document_id": 1, "filename": "study.pdf",
                                    "page_number": 2, "source_label": "study.pdf, p. 2"}]
     assert client.get("/projects/2/research/answers").json() == []
-    with TestClient(main.app) as reopened:
+    with signed_in_client(main.app) as reopened:
         assert reopened.get(URL).json() == [saved]
 
 

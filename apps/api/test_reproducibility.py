@@ -8,7 +8,7 @@ from threading import Barrier
 from zipfile import ZipFile
 
 import pytest
-from fastapi.testclient import TestClient
+from apps.api.fixture_client import signed_in_client
 
 from apps.api import main, reproducibility
 from apps.api.reproducibility import fingerprint, partitions
@@ -198,7 +198,7 @@ def test_snapshot_history_export_and_reported_provenance(client):
     assert second["local"]["configuration_sha256"] != first["local"]["configuration_sha256"]
     assert second["local"]["partitions"] == first["local"]["partitions"]
     assert all(v["count"] and len(v["sha256"]) == 64 for v in second["local"]["partitions"].values())
-    with TestClient(main.app) as restarted:
+    with signed_in_client(main.app) as restarted:
         assert restarted.get(URL + "?include_manifest=true").json()[0]["manifest"] == second
         assert restarted.get(path).json() == second
         export = restarted.get(path + "?revision=1&download=true")

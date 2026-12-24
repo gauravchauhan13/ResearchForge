@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 from contextlib import asynccontextmanager, closing
 from io import BytesIO
@@ -12,7 +13,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from pypdf import PdfReader
 
-from . import artifacts, evidence, experiments, reproducibility
+from . import artifacts, auth, evidence, experiments, reproducibility
 from .answers import answer_question
 from .datasets import MAX_DETECTION_UPLOAD, MAX_UPLOAD, inspect_archive
 from .planning import create_run
@@ -37,6 +38,7 @@ def migrate_projects():
             name TEXT NOT NULL,
             goal TEXT NOT NULL
         )""")
+        auth.migrate(db)
         columns = {row["name"] for row in db.execute("PRAGMA table_info(projects)")}
         if "target_device" not in columns:
             db.execute("ALTER TABLE projects ADD COLUMN target_device TEXT NOT NULL DEFAULT 'Unspecified'")
@@ -125,7 +127,52 @@ async def lifespan(app):
     yield
 
 
-app = FastAPI(title="ResearchForge", lifespan=lifespan)
+def guard(request: Request, response: Response):
+    auth.check_origin(request)
+    response.headers["Cache-Control"] = "private, no-store"
+    if request.scope["endpoint"] is not login:
+        with artifacts.database_errors(), closing(connect()) as db:
+            auth.authorize(db, request)
+
+
+app = FastAPI(title="ResearchForge", lifespan=lifespan, dependencies=[Depends(guard)])
+
+
+@app.post("/auth/login")
+async def login(request: Request, response: Response):
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > 4096:
+            raise HTTPException(413, "Login request too large.")
+        body.extend(chunk)
+    try:
+        credentials = auth.Credentials.model_validate_json(body)
+    except ValueError:
+        raise HTTPException(401, "Invalid username or password.") from None
+
+    def authenticate():
+        with closing(connect()) as db, db:
+            return auth.sign_in(db, credentials)
+
+    token = await run_in_threadpool(authenticate)
+    if not token:
+        raise HTTPException(401, "Invalid credentials or temporarily locked. Retry in a minute.")
+    response.set_cookie(auth.COOKIE, token, max_age=auth.LIFETIME, httponly=True, samesite="strict",
+                        secure=os.getenv("RESEARCHFORGE_ORIGIN", "").startswith("https://"))
+    return {"username": credentials.username}
+
+
+@app.get("/auth/session")
+def session(request: Request):
+    return {"username": request.state.account["username"]}
+
+
+@app.post("/auth/logout")
+def logout(request: Request, response: Response):
+    with closing(connect()) as db, db:
+        db.execute("DELETE FROM sessions WHERE digest=?", (auth.digest(request.cookies[auth.COOKIE]),))
+    response.delete_cookie(auth.COOKIE)
+    return {"signed_out": True}
 
 
 class ProjectInput(BaseModel):
@@ -141,7 +188,7 @@ PROJECT_FIELDS = "id, name, goal, target_device, max_latency_ms, max_model_size_
 
 
 @app.post("/projects", status_code=201)
-def create(project: ProjectInput):
+def create(project: ProjectInput, request: Request):
     with closing(connect()) as db, db:
         cursor = db.execute(
             f"""INSERT INTO projects(name, goal, target_device, max_latency_ms, max_model_size_mb)
@@ -149,14 +196,19 @@ def create(project: ProjectInput):
                 RETURNING {PROJECT_FIELDS}""",
             project.model_dump(),
         )
-        return dict(cursor.fetchone())
+        created = dict(cursor.fetchone())
+        db.execute("INSERT INTO project_owners(project_id,account_id) VALUES(?,?)",
+                   (created["id"], request.state.account["id"]))
+        return created
 
 
 @app.get("/projects")
-def projects():
+def projects(request: Request):
     with closing(connect()) as db:
         rows = db.execute(
-            f"SELECT {PROJECT_FIELDS} FROM projects ORDER BY id DESC"
+            f"""SELECT {PROJECT_FIELDS} FROM projects WHERE id IN
+                (SELECT project_id FROM project_owners WHERE account_id=?) ORDER BY id DESC""",
+            (request.state.account["id"],),
         ).fetchall()
         return [dict(row) for row in rows]
 

@@ -5,7 +5,7 @@ from io import BytesIO
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import pytest
-from fastapi.testclient import TestClient
+from apps.api.fixture_client import signed_in_client
 from PIL import Image
 
 from apps.api import datasets, main
@@ -35,7 +35,7 @@ def upload(client, data, url=URL, filename="images.zip"):
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DATABASE", tmp_path / "researchforge.db")
-    with TestClient(main.app) as api:
+    with signed_in_client(main.app) as api:
         for name in ("First", "Other"):
             api.post("/projects", json={"name": name, "goal": "Classify", "target_device": "CPU"}).raise_for_status()
         yield api
@@ -55,7 +55,7 @@ def test_summary_duplicates_and_original_survive_restart(client):
         "valid_images": 4, "corrupt_images": 2, "duplicate_images": 2, "class_count": 2,
         "class_distribution": {"cats": {"valid": 2, "corrupt": 1}, "dogs": {"valid": 2, "corrupt": 1}},
     }
-    with TestClient(main.app) as reopened:
+    with signed_in_client(main.app) as reopened:
         assert reopened.get(URL).json() == [result]
     with closing(main.connect()) as db:
         assert db.execute("SELECT archive FROM datasets WHERE id=1").fetchone()[0] == data
@@ -185,7 +185,7 @@ def test_detection_persistence_counts_and_isolation(client):
     with closing(main.connect()) as db:
         saved = db.execute("SELECT archive FROM datasets WHERE project_id=1").fetchone()[0]
         assert result["version"] == hashlib.sha256(saved).hexdigest()
-    with TestClient(main.app) as reopened:
+    with signed_in_client(main.app) as reopened:
         assert reopened.get(URL).json() == [result]
         assert reopened.get("/projects/2/datasets").json() == []
         assert detect(reopened, *entries, url="/projects/2/datasets").status_code == 201

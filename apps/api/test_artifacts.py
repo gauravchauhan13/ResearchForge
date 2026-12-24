@@ -12,7 +12,7 @@ from threading import Barrier, BoundedSemaphore
 from uuid import UUID
 
 import pytest
-from fastapi.testclient import TestClient
+from apps.api.fixture_client import signed_in_client
 from starlette.requests import ClientDisconnect, Request
 
 from apps.api import artifacts, main
@@ -63,7 +63,7 @@ def test_comparison_history_export_and_restart(client, revision):
     client.post(base + "/manifest", json={"hardware": "other"}).raise_for_status()
     later = revision.replace("revision=1", "revision=2")
     assert client.get(later).json()["history"] == []
-    with TestClient(main.app) as restarted:
+    with signed_in_client(main.app) as restarted:
         history = restarted.get(revision + "&download=true")
         assert history.json()["history"] == [second, good, bad]
         assert history.json()["summary"][0]["latest_verification_id"] == good["verification_id"]

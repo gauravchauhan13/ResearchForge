@@ -2,7 +2,7 @@ import asyncio
 import sys
 from pathlib import Path
 
-from fastapi.testclient import TestClient
+from apps.api.fixture_client import signed_in_client
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
@@ -13,7 +13,7 @@ from apps.api.pdf_fixture import make_pdf
 def test_research_stdio(tmp_path, monkeypatch):
     database = tmp_path / "researchforge.db"
     monkeypatch.setattr(main, "DATABASE", database)
-    with TestClient(main.app) as api:
+    with signed_in_client(main.app) as api:
         def project(name):
             data = {"name": name, "goal": "Test retrieval", "target_device": "CPU"}
             return api.post("/projects", json=data).raise_for_status().json()["id"]
