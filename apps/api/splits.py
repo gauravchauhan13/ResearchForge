@@ -3,10 +3,11 @@
 import hashlib
 import json
 import math
+import re
 from collections import Counter, defaultdict
 from io import BytesIO
 from pathlib import PurePosixPath
-from typing import Annotated
+from typing import Annotated, Literal
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from fastapi import HTTPException
@@ -36,6 +37,56 @@ class SplitRequest(BaseModel):
     @property
     def proportions(self):
         return {part: getattr(self, part) for part in PARTS}
+
+
+def fingerprint(value):
+    encoded = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def partitions(archive, split):
+    # build_manifest already validated the archive and hashed every decoded image file.
+    groups = {part: [] for part in PARTS}
+    with ZipFile(BytesIO(archive)) as source:
+        for entry in split["assignments"]:
+            member = entry.copy()
+            if "source_label" in entry:
+                member["label_sha256"] = hashlib.sha256(source.read(entry["source_label"])).hexdigest()
+            groups[entry["split"]].append(member)
+    result = {}
+    for part, entries in groups.items():
+        content = {"classes": split["classes"], "assignments": entries}
+        result[part] = {"count": len(entries), "sha256": fingerprint(content) if entries else None}
+    return result
+
+
+class FixedSettings(SplitRequest):
+    format: Literal["fixed-v1"]
+    canonical_manifest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    partitions: dict
+
+
+def saved_settings(raw):
+    data = json.loads(raw)
+    return (FixedSettings if "format" in data else SplitRequest).model_validate(data)
+
+
+def fixed_groups(manifest, hashes, request):
+    entries = manifest["assignments"]
+    if not isinstance(entries, list) or len(entries) != len(hashes):
+        raise ValueError("Incomplete assignments")
+    assignment = {}
+    paths = []
+    for item in entries:
+        path, part = item["source"], item["split"]
+        if part not in PARTS or path not in hashes or not request.proportions[part]:
+            raise ValueError("Unknown source or partition")
+        if assignment.setdefault(hashes[path], part) != part:
+            raise ValueError("Identical images cross partitions")
+        paths.append(path)
+    if set(paths) != set(hashes):
+        raise ValueError("Missing or repeated source")
+    return assignment, paths
 
 
 def assign(groups, labels, request):
@@ -81,7 +132,7 @@ def assign(groups, labels, request):
     return assignment, support
 
 
-def build_manifest(content, kind, request):
+def build_manifest(content, kind, request, fixed=None):
     hashes = {}
     inspection = inspect_archive(content, kind, image_hashes=hashes)
     if inspection["version"] != request.version:
@@ -107,14 +158,22 @@ def build_manifest(content, kind, request):
             else:
                 labels[path] = Counter([path.split("/")[0]])
 
-    assignment, support = assign(groups, labels, request)
+    if isinstance(request, FixedSettings) != (fixed is not None):
+        raise ValueError("Fixed splits require a manifest and its pins")
+    if fixed is None:
+        assignment, support = assign(groups, labels, request)
+        paths = sorted(hashes)
+    else:
+        if excluded or inspection["corrupt_images"]:
+            raise ValueError("Fixed assignments require a fully valid dataset")
+        assignment, paths = fixed_groups(fixed, hashes, request)
     summary = {}
     for part in PARTS:
         summary[part] = {"images": 0, "class_images": dict.fromkeys(classes, 0)}
         if detection:
             summary[part].update(boxes=0, class_boxes=dict.fromkeys(classes, 0))
     entries = []
-    for path in sorted(hashes):
+    for path in paths:
         digest = hashes[path]
         part = assignment[digest]
         counts = summary[part]
@@ -131,6 +190,28 @@ def build_manifest(content, kind, request):
                          source_label=label_paths[path])
         entries.append(entry)
 
+    if fixed is not None:
+        # Reconstruct every path and count from the archive, retaining the supplied order.
+        if detection:
+            for part in PARTS:
+                if "negatives" in fixed["summary"][part]:
+                    summary[part]["negatives"] = sum(
+                        not labels[e["source"]] for e in entries if e["split"] == part)
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}-v[1-9][0-9]*", fixed["algorithm"]) or fixed["algorithm"] == "grouped-v1":
+            raise ValueError("Expected a versioned fixed assignment algorithm")
+        warnings = fixed["warnings"]
+        if not isinstance(warnings, list) or not all(isinstance(w, str) and len(w) <= 500 for w in warnings):
+            raise ValueError("Invalid warnings")
+        rebuilt = dict(algorithm=fixed["algorithm"], source_sha256=request.version, dataset_type=kind,
+                       seed=request.seed, proportions=request.proportions, classes=classes,
+                       summary=summary, assignments=entries, warnings=warnings, excluded=[])
+        expected = request.canonical_manifest
+        if fingerprint(fixed) != expected or fingerprint(rebuilt) != expected:
+            raise ValueError("Manifest mismatch")
+        if fingerprint(partitions(content, rebuilt)) != fingerprint(request.partitions):
+            raise ValueError("Partition fingerprint mismatch")
+        return rebuilt
+
     active = [part for part, ratio in request.proportions.items() if ratio]
     warnings = []
     for name in classes:
@@ -145,6 +226,26 @@ def build_manifest(content, kind, request):
     return {"algorithm": "grouped-v1", "source_sha256": request.version, "dataset_type": kind,
             "seed": request.seed, "proportions": request.proportions, "classes": classes,
             "summary": summary, "warnings": warnings, "excluded": excluded, "assignments": entries}
+
+
+def checked_manifest(row):
+    """Check persisted imports again before registration or exporting ZIP members."""
+    try:
+        manifest = json.loads(row["manifest"])
+        settings = saved_settings(row["settings"])
+        if isinstance(settings, FixedSettings):
+            summary = json.loads(row["summary_json"])
+            if not isinstance(summary, dict):
+                raise ValueError("Invalid dataset summary")
+            kind = summary.get("dataset_type", "classification")
+            if settings.version != row["version"]:
+                raise ValueError("Version mismatch")
+            return build_manifest(row["archive"], kind, settings, manifest)
+        if manifest["algorithm"] == "grouped-v1":
+            return manifest
+    except (KeyError, TypeError, ValueError, IndexError, RecursionError, HTTPException):
+        pass
+    raise HTTPException(409, "Invalid saved split or dataset. Check the original import.")
 
 
 def export_zip(content, manifest):

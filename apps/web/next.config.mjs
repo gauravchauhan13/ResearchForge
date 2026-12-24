@@ -6,6 +6,7 @@ export default {
       {source:'/api/projects/:id/documents',destination:'http://127.0.0.1:8000/projects/:id/documents'},
       {source:'/api/projects/:id/datasets',destination:'http://127.0.0.1:8000/projects/:id/datasets'},
       {source:'/api/projects/:id/splits',destination:'http://127.0.0.1:8000/projects/:id/splits'},
+      {source:'/api/projects/:id/splits/import',destination:'http://127.0.0.1:8000/projects/:id/splits/import'},
       {source:'/api/projects/:id/splits/:split/export',destination:'http://127.0.0.1:8000/projects/:id/splits/:split/export'},
       {source:'/api/projects/:id/experiments',destination:'http://127.0.0.1:8000/projects/:id/experiments'},
       {source:'/api/projects/:id/experiments/:experiment/:action',destination:'http://127.0.0.1:8000/projects/:id/experiments/:experiment/:action'},

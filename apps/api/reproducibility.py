@@ -3,15 +3,13 @@
 import hashlib
 import json
 import re
-from io import BytesIO
 from typing import Annotated
-from zipfile import ZipFile
 
 from fastapi import HTTPException, Request
 from pydantic import Field, HttpUrl, ValidationError, field_validator
 
 from .experiments import IDENTITY_FIELDS, Result, Specification, StrictModel, Text, now
-from .splits import PARTS, SplitRequest, build_manifest
+from .splits import FixedSettings, build_manifest, fingerprint, partitions, saved_settings
 
 
 MAX_METADATA_BYTES = 1024 * 1024
@@ -75,32 +73,11 @@ async def read_metadata(request: Request) -> Metadata:
         raise HTTPException(422, "Use valid JSON with distinct metadata keys.") from exc
 
 
-def fingerprint(value):
-    encoded = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-
-
-def partitions(archive, split):
-    # build_manifest already validated the archive and hashed every decoded image file.
-    groups = {part: [] for part in PARTS}
-    with ZipFile(BytesIO(archive)) as source:
-        for entry in split["assignments"]:
-            member = entry.copy()
-            if "source_label" in entry:
-                member["label_sha256"] = hashlib.sha256(source.read(entry["source_label"])).hexdigest()
-            groups[entry["split"]].append(member)
-    result = {}
-    for part, entries in groups.items():
-        content = {"classes": split["classes"], "assignments": entries}
-        result[part] = {"count": len(entries), "sha256": fingerprint(content) if entries else None}
-    return result
-
-
 def snapshot(row, project_id, experiment_id, metadata):
     spec = json.loads(row["specification"])
     Specification.model_validate({key: spec[key] for key in Specification.model_fields})
     result = Result.model_validate_json(row["result"]).model_dump() if row["result"] else None
-    settings = SplitRequest.model_validate_json(row["settings"])
+    settings = saved_settings(row["settings"])
     split = json.loads(row["manifest"])
     summary = json.loads(row["summary_json"])
     if not isinstance(summary, dict):
@@ -115,7 +92,9 @@ def snapshot(row, project_id, experiment_id, metadata):
     digest = hashlib.sha256(archive).hexdigest()
     if digest != row["version"]:
         raise HTTPException(409, "Stored dataset bytes disagree with the registered version.")
-    rebuilt = build_manifest(archive, kind, settings)
+    fixed = isinstance(settings, FixedSettings)
+    rebuilt = (build_manifest(archive, kind, settings, split) if fixed
+               else build_manifest(archive, kind, settings))
     split_hash = fingerprint(split)
     if split_hash != fingerprint(rebuilt):
         raise HTTPException(409, "Saved split disagrees with the dataset or split settings.")
@@ -147,12 +126,15 @@ def snapshot(row, project_id, experiment_id, metadata):
     config.update({key: supplied[key] for key in
                    ("architecture", "model_configuration", "repository", "commit", "dependencies")})
     config["split"] = settings.model_dump()
+    split_info = {"id": row["split_id"], "algorithm": split["algorithm"], "seed": settings.seed,
+                  "proportions": settings.proportions, "classes": split["classes"]}
+    if fixed:
+        split_info["format"] = settings.format
     return {
         "schema_version": 1, "project_id": project_id, "experiment_id": experiment_id,
         "status": json.loads(row["history"])[-1]["status"], "specification": spec,
         "dataset": {"id": row["dataset_id"], "filename": row["filename"], "version": row["version"]},
-        "split": {"id": row["split_id"], "algorithm": split["algorithm"], "seed": settings.seed,
-                  "proportions": settings.proportions, "classes": split["classes"]},
+        "split": split_info,
         "local": {"dataset_sha256": digest, "configuration_sha256": fingerprint(config),
                   "split_sha256": split_hash, "partitions": parts},
         "declared": supplied, "reported_result": reported,

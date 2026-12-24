@@ -157,6 +157,24 @@ Use the extracted ZIP root as the notebook dataset directory. For classification
 - `GET /projects/{project_id}/splits` lists saved summaries newest first, omitting individual assignments.
 - `GET /projects/{project_id}/splits/{split_id}/export` downloads a ZIP built from the saved assignments and source archive.
 
+### Fixed assignments v1
+
+Save the exact source ZIP in the project first. Under **Import fixed assignments (v1)** select the original
+assignment manifest and its trusted fingerprint freeze. The equivalent multipart endpoint is
+`POST /projects/{project_id}/splits/import` with fields `manifest` and `freeze` (each JSON file up to 1 MiB).
+The files identify the source dataset independently of the automatic split form. Reimport returns the same ID.
+
+Use the split manifest schema without a database ID, with a versioned algorithm such as `roadguard-scene-v1`,
+complete assignments, no exclusions, and accurate summaries. Detection summaries may include negative counts.
+The freeze supplies `dataset` (ZIP SHA-256), `canonical_manifest` and `partitions` with a count and sha256 for
+train, validation and test. Other study panels are outside the import. Hash compact sorted-key UTF-8 JSON
+with array order preserved. Each partition hashes an object containing classes and its ordered assignments,
+including label_sha256 for detection. Empty partitions use a null digest.
+
+ResearchForge checks archive contents and exact duplicate grouping. Trusted pins establish agreement with
+the supplied study files. They cannot independently authenticate their origin or establish scene separation.
+Select the imported split ID for experiments. Creating an automatic split recomputes membership.
+
 ## Experiment registry
 
 Restart FastAPI to create the local `experiments` table and restart Next.js for the new routes. Once a project has a saved split, **Experiments** appears below **Dataset splits**. Register a specification with a split, objective, model name, training seed (0 through 4294967295), code version, epochs, batch size, learning rate and optimizer. Use a reproducible code reference such as a Git commit or a numbered notebook version. The training seed is independent of the split seed.

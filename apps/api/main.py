@@ -17,7 +17,7 @@ from .answers import answer_question
 from .datasets import MAX_DETECTION_UPLOAD, MAX_UPLOAD, inspect_archive
 from .planning import create_run
 from .research import WORD, search_pages
-from .splits import SplitRequest, build_manifest, export_zip
+from .splits import PARTS, FixedSettings, SplitRequest, build_manifest, checked_manifest, export_zip, fingerprint
 
 DATABASE = "researchforge.db"
 
@@ -217,8 +217,37 @@ def list_datasets(project_id: int):
 
 @app.post("/projects/{project_id}/splits")
 def create_split(project_id: int, request: SplitRequest):
+    return save_split(project_id, request)
+
+
+@app.post("/projects/{project_id}/splits/import")
+def import_split(project_id: int, manifest: UploadFile, freeze: UploadFile):
+    """Import a fixed-v1 manifest with independent, label-aware partition pins."""
+    def decode(upload):
+        data = upload.file.read(1024**2 + 1)
+        if len(data) > 1024**2:
+            raise HTTPException(413, "Each split JSON file must be at most 1 MiB.")
+        return json.loads(data, object_pairs_hook=reproducibility.unique_keys)
+
+    try:
+        split, pins = decode(manifest), decode(freeze)
+        if set(split["proportions"]) != set(PARTS) or fingerprint(split) != pins["canonical_manifest"]:
+            raise HTTPException(422, "Check the split proportions and canonical manifest fingerprint.")
+        settings = FixedSettings(format="fixed-v1", version=pins["dataset"], seed=split["seed"],
+                                 canonical_manifest=pins["canonical_manifest"],
+                                 partitions={k: pins["partitions"][k] for k in PARTS},
+                                 **split["proportions"])
+        if split["source_sha256"] != settings.version:
+            raise HTTPException(422, "Manifest and freeze identify different datasets.")
+        return save_split(project_id, settings, split)
+    except (TypeError, KeyError, IndexError, ValueError, RecursionError) as exc:
+        raise HTTPException(422, "Invalid fixed split. Check coverage, duplicates, paths, labels, "
+                                 "summary and partition fingerprints.") from exc
+
+
+def save_split(project_id, request, fixed=None):
     get_project(project_id)
-    settings = request.model_dump_json()
+    settings = request.model_dump_json() if fixed is None else json.dumps(request.model_dump(), sort_keys=True)
     with closing(connect()) as db, db:
         dataset = db.execute(
             "SELECT id, summary_json, archive FROM datasets WHERE project_id=? AND version=?",
@@ -229,13 +258,15 @@ def create_split(project_id: int, request: SplitRequest):
         key = (dataset["id"], settings)
         select = "SELECT id, manifest FROM dataset_splits WHERE dataset_id=? AND settings=?"
         row = db.execute(select, key).fetchone()
-        if row is None:
+        if row is None or fixed is not None:
             kind = json.loads(dataset["summary_json"]).get("dataset_type", "classification")
-            manifest = build_manifest(dataset["archive"], kind, request)
+            manifest = build_manifest(dataset["archive"], kind, request, fixed)
             db.execute("""INSERT INTO dataset_splits(dataset_id,settings,manifest)
                           VALUES(?,?,?) ON CONFLICT(dataset_id,settings) DO NOTHING""",
                        (*key, json.dumps(manifest)))
             row = db.execute(select, key).fetchone()
+        if fixed is not None and fingerprint(json.loads(row["manifest"])) != request.canonical_manifest:
+            raise HTTPException(409, "The stored split differs from its original import.")
         return {"id": row["id"], **json.loads(row["manifest"])}
 
 
@@ -260,12 +291,12 @@ def download_split(project_id: int, split_id: int):
     if not 0 < split_id < 2**63:
         raise HTTPException(404, "Split not found in this project.")
     with closing(connect()) as db:
-        row = db.execute("""SELECT s.manifest, d.archive FROM dataset_splits s
+        row = db.execute("""SELECT s.manifest, s.settings, d.version, d.summary_json, d.archive FROM dataset_splits s
                             JOIN datasets d ON d.id=s.dataset_id
                             WHERE d.project_id=? AND s.id=?""", (project_id, split_id)).fetchone()
     if row is None:
         raise HTTPException(404, "Split not found in this project.")
-    content = export_zip(row["archive"], dict(json.loads(row["manifest"]), split_id=split_id))
+    content = export_zip(row["archive"], dict(checked_manifest(row), split_id=split_id))
     return Response(content, media_type="application/zip", headers={
         "Content-Disposition": f'attachment; filename="researchforge-split-{split_id}.zip"'
     })

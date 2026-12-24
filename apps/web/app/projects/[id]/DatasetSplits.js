@@ -6,7 +6,7 @@ const parts=['train','validation','test']
 function SplitSummary({split,filename,url,latest}){
   const detection=split.dataset_type==='detection'
   return <details open={latest}>
-    <summary>Split #{split.id} · {filename} · {split.source_sha256.slice(0,12)} · Seed {split.seed}</summary>
+    <summary>Split #{split.id} · {filename} · {split.source_sha256.slice(0,12)} · Seed {split.seed} ({split.algorithm})</summary>
     <p>{parts.map(part=>`${part} ${split.proportions[part]}`).join(' · ')}</p>
     <p>{detection?'Counts show images / boxes. An image can contain multiple classes.':'Counts show valid images.'}</p>
     <table>
@@ -51,12 +51,14 @@ export default function DatasetSplits({projectId,datasets}){
     for(const field of ['seed',...parts]) data[field]=Number(data[field])
     if(!Number.isSafeInteger(data.seed)) return setError('Use a whole number within the safe integer range for the seed.')
     if(Math.abs(data.train+data.validation+data.test-1)>1e-12) return setError('The three proportions must sum to 1.')
+    await submit(url,{headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+  }
+
+  async function submit(endpoint,options){
     setError('')
     setBusy(true)
     try {
-      const response=await fetch(url,{
-        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)
-      })
+      const response=await fetch(endpoint,{method:'POST',...options})
       const result=await response.json()
       if(!response.ok) return setError(typeof result.detail==='string'?result.detail:'Check your dataset and split settings.')
       setSplits(previous=>[result,...previous.filter(item=>item.id!==result.id)])
@@ -81,6 +83,16 @@ export default function DatasetSplits({projectId,datasets}){
       </label>)}
     </div>
     <button disabled={!splits||busy}>{busy?'Splitting…':'Create split'}</button>
+  </form>
+  <form className="datasets splits" onSubmit={event=>{
+    event.preventDefault()
+    submit(url+'/import',{body:new FormData(event.currentTarget)})
+  }}>
+    <h3>Import fixed assignments (v1)</h3>
+    <p>The dataset is matched by its SHA-256 in this project. Import preserves the supplied partitions.</p>
+    <label>Assignment manifest<input type="file" name="manifest" accept=".json" required/></label>
+    <label>Fingerprint freeze<input type="file" name="freeze" accept=".json" required/></label>
+    <button disabled={!splits||busy}>Import fixed split</button>
     {error && <p role="alert">{error}</p>}
     <div aria-live="polite">
       {splits?.map((split,i)=><SplitSummary key={split.id} split={split} url={url} latest={i===0}

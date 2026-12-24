@@ -99,7 +99,7 @@ def validate_manifest(m):
     fields(spec, "experiment_id split_id dataset_sha256 task_type seed model_name training_parameters "
                  "code_version objective")
     fields(dataset, "id version filename")
-    fields(split, "id seed algorithm classes proportions")
+    fields(split, "id seed algorithm classes proportions", "format")
     fields(local, "dataset_sha256 configuration_sha256 split_sha256 partitions")
     require(spec["experiment_id"] == m["experiment_id"] and positive(dataset["id"]) and positive(split["id"])
             and positive(spec["split_id"]) and spec["split_id"] == split["id"]
@@ -153,6 +153,10 @@ def validate_manifest(m):
     config = {k: spec[k] for k in ("model_name", "task_type", "seed", "training_parameters", "code_version")}
     config.update({k: declared[k] for k in ("architecture", "model_configuration", "repository", "commit", "dependencies")})
     config["split"] = dict(split["proportions"], version=dataset["version"], seed=split["seed"])
+    if "format" in split:
+        require(split["format"] == "fixed-v1")
+        config["split"].update(format=split["format"], canonical_manifest=local["split_sha256"],
+                               partitions=local["partitions"])
     require(sha(encode(config)) == local["configuration_sha256"], "Configuration fingerprint differs.")
     fields(m["completeness"], "missing metadata_complete")
     missing = m["completeness"]["missing"]

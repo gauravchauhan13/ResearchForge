@@ -10,6 +10,8 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .splits import checked_manifest
+
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True, allow_inf_nan=False)
@@ -85,12 +87,13 @@ def now():
 
 def register(db, project_id, spec):
     row = db.execute(
-        """SELECT d.version, s.manifest FROM dataset_splits s JOIN datasets d ON d.id=s.dataset_id
+        """SELECT d.version, d.archive, d.summary_json, s.settings, s.manifest
+           FROM dataset_splits s JOIN datasets d ON d.id=s.dataset_id
            WHERE d.project_id=? AND s.id=?""", (project_id, spec.split_id),
     ).fetchone()
     if not row:
         raise HTTPException(404, "Split not found in this project.")
-    manifest = json.loads(row["manifest"])
+    manifest = checked_manifest(row)
     if manifest["source_sha256"] != row["version"]:
         raise HTTPException(409, "Split and dataset versions disagree.")
     experiment_id = str(uuid4())
@@ -177,12 +180,12 @@ def bundle(db, project_id, experiment_id):
     if item["status"] != "completed" or item["result"] is None:
         raise HTTPException(409, "Complete the experiment and import its result before downloading a bundle.")
     row = db.execute(
-        """SELECT s.id, s.manifest, d.version FROM experiments e
+        """SELECT s.id, s.manifest, s.settings, d.version, d.archive, d.summary_json FROM experiments e
            JOIN dataset_splits s ON s.id=e.split_id JOIN datasets d ON d.id=s.dataset_id
            WHERE d.project_id=? AND e.id=?""", (project_id, experiment_id),
     ).fetchone()
     spec, result = item["specification"], item["result"]
-    manifest = json.loads(row["manifest"])
+    manifest = checked_manifest(row)
     if (spec["experiment_id"] != experiment_id or spec["split_id"] != row["id"]
             or spec["dataset_sha256"] != row["version"] or manifest["source_sha256"] != row["version"]
             or manifest["dataset_type"] != spec["task_type"]
