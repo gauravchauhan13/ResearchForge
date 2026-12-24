@@ -6,11 +6,11 @@ from pathlib import PureWindowsPath
 from typing import Literal
 from uuid import UUID
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from pypdf import PdfReader
 
-from . import experiments
+from . import experiments, reproducibility
 from .answers import answer_question
 from .datasets import MAX_DETECTION_UPLOAD, MAX_UPLOAD, inspect_archive
 from .planning import create_run
@@ -97,6 +97,13 @@ def migrate_projects():
             imported_at TEXT
         )""")
         db.execute("CREATE INDEX IF NOT EXISTS experiments_by_split ON experiments(split_id)")
+        db.execute("""CREATE TABLE IF NOT EXISTS experiment_manifests (
+            project_id INTEGER NOT NULL REFERENCES projects(id),
+            experiment_id TEXT NOT NULL REFERENCES experiments(id),
+            revision INTEGER NOT NULL CHECK (revision > 0),
+            payload TEXT NOT NULL,
+            PRIMARY KEY(project_id, experiment_id, revision)
+        )""")
 
 
 @asynccontextmanager
@@ -259,10 +266,22 @@ def create_experiment(project_id: int, spec: experiments.Specification):
 
 
 @app.get("/projects/{project_id}/experiments")
-def list_experiments(project_id: int):
+def list_experiments(project_id: int, include_manifest: bool = False):
     get_project(project_id)
     with closing(connect()) as db:
-        return experiments.records(db, project_id)
+        if include_manifest:
+            db.execute("BEGIN")  # Read the registry and latest snapshots at the same point in time.
+        items = experiments.records(db, project_id)
+        if include_manifest:
+            rows = db.execute(
+                """SELECT m.experiment_id, m.payload FROM experiment_manifests m
+                   WHERE m.project_id=? AND m.revision=(
+                       SELECT MAX(revision) FROM experiment_manifests
+                       WHERE project_id=m.project_id AND experiment_id=m.experiment_id)""", (project_id,))
+            latest = {row["experiment_id"]: json.loads(row["payload"]) for row in rows}
+            for item in items:
+                item["manifest"] = latest.get(item["specification"]["experiment_id"])
+        return items
 
 
 @app.get("/projects/{project_id}/experiments/{experiment_id}/specification")
@@ -272,6 +291,34 @@ def download_specification(project_id: int, experiment_id: UUID):
         spec = experiments.records(db, project_id, str(experiment_id))[0]["specification"]
     return Response(json.dumps(spec, indent=2, ensure_ascii=False), media_type="application/json",
                     headers={"Content-Disposition": 'attachment; filename="experiment.json"'})
+
+
+@app.post("/projects/{project_id}/experiments/{experiment_id}/manifest", status_code=201,
+          openapi_extra={"requestBody": {"required": True, "content": {
+              "application/json": {"schema": reproducibility.Metadata.model_json_schema()}}}})
+def create_manifest(project_id: int, experiment_id: UUID,
+                    metadata: reproducibility.Metadata = Depends(reproducibility.read_metadata)):
+    get_project(project_id)
+    try:
+        with closing(connect()) as db, db:
+            return reproducibility.create(db, project_id, str(experiment_id), metadata)
+    except sqlite3.OperationalError as exc:
+        if exc.sqlite_errorcode not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            raise
+        raise HTTPException(503, "Database busy. Retry saving the manifest.", headers={"Retry-After": "1"}) from exc
+
+
+@app.get("/projects/{project_id}/experiments/{experiment_id}/manifest")
+def get_manifest(project_id: int, experiment_id: UUID, revision: int | None = Query(None, gt=0, lt=2**63),
+                 download: bool = False):
+    get_project(project_id)
+    with closing(connect()) as db:
+        value = reproducibility.read(db, project_id, str(experiment_id), revision)
+    headers = {"Cache-Control": "no-store"}
+    if download:
+        name = f"reproducibility-{experiment_id}-r{value['revision']}.json"
+        headers["Content-Disposition"] = f'attachment; filename="{name}"'
+    return Response(json.dumps(value, indent=2, ensure_ascii=False), media_type="application/json", headers=headers)
 
 
 @app.get("/projects/{project_id}/experiments/{experiment_id}/bundle")

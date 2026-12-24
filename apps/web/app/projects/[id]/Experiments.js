@@ -1,9 +1,16 @@
 import {useEffect, useState} from 'react'
 
-async function post(url,data){
+function post(url,data){
+  return postJSON(url,JSON.stringify(data))
+}
+
+async function postJSON(url,body){
   const response=await fetch(url,{
-    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)
+    method:'POST',headers:{'Content-Type':'application/json'},body
   })
+  if(!response.ok && !response.headers.get('content-type')?.includes('application/json')){
+    throw Error(`Request failed (HTTP ${response.status}). Retry or reload the project.`)
+  }
   const value=await response.json()
   if(!response.ok){
     const detail=value.detail
@@ -19,6 +26,113 @@ function Fields({values}){
       <div key={key}><dt>{key.replaceAll('_',' ')}</dt><dd>{value}</dd></div>
     )}
   </dl>
+}
+
+const declarationLabels={
+  repository:'Repository URL',commit:'Full commit hash',architecture:'Architecture',
+  hardware:'Hardware',execution_reference:'External run reference'
+}
+
+function Snapshot({value,url}){
+  const {local,split,specification:spec,declared,reported_result:reported,completeness}=value
+  return <>
+    <p>Revision {value.revision} · {value.status} · {new Date(value.created_at).toLocaleString()}</p>
+    <a download href={`${url}?revision=${value.revision}&download=true`}>Export manifest JSON</a>
+    <h3>Computed locally · SHA-256</h3>
+    <Fields values={{
+      Dataset:<code>{local.dataset_sha256}</code>,
+      Split:<code>{local.split_sha256}</code>,
+      Configuration:<code>{local.configuration_sha256}</code>,
+      ...Object.fromEntries(Object.entries(local.partitions).map(([part,entry])=>[
+        `${part} (${entry.count})`,entry.sha256?<code>{entry.sha256}</code>:'Empty'
+      ]))
+    }}/>
+    <h3>Registered settings</h3>
+    <Fields values={{model:spec.model_name,code_version:spec.code_version,training_seed:spec.seed,
+      split_seed:split.seed,...spec.training_parameters}}/>
+    <h3>Declared metadata and external reports</h3>
+    <p>ResearchForge has not verified the execution, source revision or artifact bytes.</p>
+    <Fields values={Object.fromEntries(Object.entries({...declared,...reported.environment}).map(([key,v])=>
+      [key,v==null?'Missing':typeof v==='object'?JSON.stringify(v):v]))}/>
+    {reported.artifacts?.map(file=><p key={file.name}>{file.name} · <code>{file.sha256}</code></p>)}
+    <p>{completeness.missing.length?`Missing fields: ${completeness.missing.join(', ')}`:
+      'All tracked fields are present. Reproduction has not been tested.'}</p>
+  </>
+}
+
+function Reproducibility({url,initial}){
+  const [latest,setLatest]=useState(initial)
+  const [shown,setShown]=useState(initial)
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  const [notice,setNotice]=useState('')
+
+  async function load(revision){
+    setError('')
+    setNotice('')
+    setBusy(true)
+    try {
+      const response=await fetch(`${url}?revision=${revision}`)
+      if(!response.ok) throw Error('Could not retrieve this revision.')
+      setShown(await response.json())
+    } catch(err){setError(err.message)} finally {setBusy(false)}
+  }
+
+  async function save(event){
+    event.preventDefault()
+    setError('')
+    setNotice('')
+    setBusy(true)
+    try {
+      const fields=new FormData(event.currentTarget)
+      const metadata=[]
+      for(const [key,value] of fields){
+        if(!value.trim()) continue
+        let encoded=JSON.stringify(value.trim())
+        if(['dependencies','model_configuration'].includes(key)){
+          // Check syntax but preserve duplicate keys and numeric literals for API validation.
+          JSON.parse(value)
+          encoded=value
+        }
+        metadata.push(`${JSON.stringify(key)}:${encoded}`)
+      }
+      const saved=await postJSON(url,`{${metadata.join(',')}}`)
+      setShown(saved)
+      setLatest(saved)
+      setNotice(`Saved immutable revision ${saved.revision}.`)
+    } catch(err){
+      setError(err instanceof SyntaxError?'Check the JSON in dependencies and model configuration.':err.message)
+    } finally {setBusy(false)}
+  }
+
+  return <details>
+    <summary>Reproducibility · {latest?`Revision ${latest.revision}`:'No manifest yet'}</summary>
+    {shown && <>
+      {latest.revision>1 && <div className="experiment-actions">
+        <button disabled={busy||shown.revision===1} onClick={()=>load(shown.revision-1)}>Previous revision</button>
+        <button disabled={busy||shown.revision===latest.revision} onClick={()=>load(shown.revision+1)}>Next revision</button>
+      </div>}
+      <Snapshot value={shown} url={url}/>
+    </>}
+    <form hidden={shown?.revision!==latest?.revision} onSubmit={save} key={latest?.revision}>
+      <p>Save the current registry state as a permanent snapshot. Optional declarations are stored and exported.
+        Leave unknown values blank and omit secrets.</p>
+      <div className="split-settings">
+        {Object.entries(declarationLabels).map(([key,label])=>
+          <label key={key}>{label}
+            <input name={key} defaultValue={latest?.declared[key]??''}/>
+          </label>)}
+      </div>
+      {['dependencies','model_configuration'].map(key=><label key={key}>
+        {key==='dependencies'?'Dependencies':'Model configuration'} (JSON object)
+        <textarea name={key} rows={2} defaultValue={latest?.declared[key]?JSON.stringify(latest.declared[key]):''}
+          placeholder={key==='dependencies'?'{"package":"1.2.3"}':'{"width":64}'}/>
+      </label>)}
+      <button disabled={busy}>{latest?'Save new revision':'Create manifest'}</button>
+    </form>
+    <div role="status">{busy?'Processing manifest…':notice}</div>
+    {error && <p role="alert">{error}</p>}
+  </details>
 }
 
 function Experiment({item,projectId,update,latest}){
@@ -106,6 +220,7 @@ function Experiment({item,projectId,update,latest}){
     </form>}
     {(!result || status!=='completed') && status!=='failed' &&
       <p>Bundle available after completion and result import.</p>}
+    <Reproducibility url={`${base}/manifest`} initial={item.manifest}/>
     <div role="status">{busy ? (busy==='bundle'?'Preparing ZIP…':'Saving…') : notice}</div>
     {error && <p role="alert">{error}</p>}
   </details>
@@ -121,7 +236,7 @@ export default function Experiments({projectId,splits}){
   const [error,setError]=useState('')
   useEffect(()=>{
     const controller=new AbortController()
-    fetch(url,{signal:controller.signal}).then(response=>{
+    fetch(`${url}?include_manifest=true`,{signal:controller.signal}).then(response=>{
       if(!response.ok) throw Error()
       return response.json()
     }).then(setItems).catch(()=>{

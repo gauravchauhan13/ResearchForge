@@ -193,6 +193,81 @@ See [Kaggle's notebook guide](https://www.kaggle.com/docs/notebooks) for session
 - Include 1–32 distinct artifact filenames with SHA-256 values and nonblank environment strings for `python`, `framework` and `accelerator`. The browser accepts result files up to 64 KiB. Only metadata is imported. ResearchForge cannot verify external artifact bytes, execution settings or reported measurements.
 - `POST /projects/{project_id}/experiments` registers a specification. `GET` on the same path returns project records, history and results. Under that path use `POST /{experiment_id}/status` with `{"status":"running"}` or `POST /{experiment_id}/result` with the result JSON body. Each experiment accepts one result. Repeated imports and mismatches return 409 without overwriting the first result.
 
+### Experiment reproducibility manifests
+
+Restart FastAPI once to create the append-only `experiment_manifests` table. Existing experiments start with no snapshot and retain their original specifications, result format and bundles. A reproducibility manifest is a separate JSON download. The bundle's existing `manifest.json` still describes the dataset split.
+
+1. Save a dataset and split, then register an experiment. Open **Experiments → Reproducibility**. You can capture the proposed settings before running anything.
+2. Enter any known declarations and select **Create manifest**. Use a non-secret external run ID or a plain HTTP(S) URL without credentials, query or fragment. Leave unknown fields blank. Declarations are stored in plain text and included in exports. Keep tokens, signed links and environment dumps out of all fields.
+3. Run the experiment manually outside ResearchForge. Update its status and import the matching result through the existing workflow. No lifecycle action automatically creates or edits a snapshot.
+4. Open the latest revision, check the declarations, then select **Save new revision** to capture changed inputs. Review missing fields and use **Previous revision** or **Next revision** to inspect history. **Export manifest JSON** downloads the displayed revision. Retain the matching split export, code and external files separately.
+
+#### Manifest API
+
+Use the following PowerShell example with an existing project and experiment. Posting creates a permanent snapshot. Replace the example metadata with actual values or send `{}` for registry data alone.
+
+```powershell
+$project = Read-Host 'Project ID'
+$experiment = Read-Host 'Experiment UUID'
+$url = "http://127.0.0.1:8000/projects/$project/experiments/$experiment/manifest"
+$body = @'
+{
+  "repository": "https://example.org/research/training",
+  "architecture": "ExampleNet",
+  "model_configuration": {"width": 64},
+  "dependencies": {"example-package": "1.2.3"},
+  "execution_reference": "example-run-id"
+}
+'@
+$saved = Invoke-RestMethod -Method Post -Uri $url -ContentType 'application/json' -Body $body
+Invoke-RestMethod -Uri $url
+Invoke-WebRequest -Uri "${url}?revision=$($saved.revision)&download=true" -OutFile "$experiment-r$($saved.revision).json"
+```
+
+- `POST /projects/{project_id}/experiments/{experiment_id}/manifest` accepts a complete set of optional declarations and returns 201. Omitted declarations become null. Each changed submission appends a revision, even for an experiment without a result.
+- `GET` on that path returns the latest stored snapshot. Add `?revision=1` for an exact revision and `download=true` for an attachment. `GET /projects/{project_id}/experiments?include_manifest=true` includes the latest snapshot or null for each experiment. The default listing is unchanged.
+- Missing or foreign resources return 404. Duplicate latest inputs, inconsistent references, commit conflicts and changed archive or split contents return 409. A busy SQLite writer can cause 503. Retry after the indicated delay.
+- The JSON request limit is 1 MiB (413). Invalid fields, non-finite numbers and duplicate keys after trimming return 422. The server derives IDs from the project and experiment. Clients cannot supply IDs or verification flags in the body.
+
+Project scoping checks the links between experiments, splits and datasets. There is no user authentication or per-user authorization. Anyone with API access can choose any project ID. Keep the application on a trusted local machine.
+
+#### Schema version 1
+
+| JSON fields | Meaning |
+| --- | --- |
+| `schema_version`, `revision`, `created_at` | Format version, per-experiment revision starting at 1, UTC creation time |
+| `project_id`, `experiment_id`, `status`, `specification` | Local registry snapshot including task, model name, training seed, parameters, objective and code version |
+| `dataset`, `split` | Dataset ID, filename and ZIP version. Split ID, algorithm, seed, proportions and ordered classes |
+| `local` | Recomputed dataset, configuration and split hashes plus `partitions.train`, `partitions.validation` and `partitions.test`, each with count and SHA-256 |
+| `declared` | Repository HTTP(S) URL without credentials, query or fragment, full lowercase Git commit (40 or 64 hex digits), architecture, flat model configuration (up to 64 scalar values), dependencies (up to 256 package-to-version strings), hardware and execution reference |
+| `reported_result` | Imported Python, framework and accelerator strings under `environment`, reported artifact names and SHA-256 values, local import time and `artifact_bytes_verified: false` |
+| `completeness` | `missing` lists absent declarations, environment fields, artifacts, empty partitions and missing detection image size. `metadata_complete` only means that checklist has no gaps |
+
+For example, before result import, the `reported_result` section is
+
+```json
+{
+  "environment": {"python": null, "framework": null, "accelerator": null},
+  "artifacts": null,
+  "artifact_bytes_verified": false,
+  "imported_at": null
+}
+```
+
+A registered 40- or 64-digit hexadecimal code version counts as a declared commit. Short hex versions of at least seven digits must match the supplied commit prefix. ResearchForge never resolves a short hash or contacts a repository. Use a versioned name for a non-Git code reference.
+
+#### Fingerprints and integrity
+
+Creation checks experiment and result identities, hashes the exact stored ZIP bytes and reruns local inspection and split generation against the saved settings. The reconstructed split must match the stored one. Repacking a ZIP can change its version. Revisions remain readable without rerunning these checks.
+
+Structured hashes use SHA-256 over Python `json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")`. Object key order and whitespace in input JSON are immaterial. Array order, case, Unicode code points and numeric representations after validation matter.
+
+- `local.configuration_sha256` hashes one object containing `model_name`, `task_type`, `seed`, `training_parameters`, `code_version` from the specification, `architecture`, `model_configuration`, `repository`, `commit`, `dependencies` from declarations, and `split` containing dataset `version`, split `seed`, `train`, `validation`, `test`. Timestamps, execution references and experiment IDs are excluded.
+- `local.split_sha256` hashes the saved split object before the export adds `split_id`. The pretty-printed exported file has its own byte hash.
+- Each nonempty partition hashes an object with ordered `classes` and that partition's ordered `assignments`. Assignments include paths and SHA-256 of the original image bytes. Detection adds `label_sha256` for the exact label bytes, including empty labels. Empty partitions have count zero and a null digest.
+
+These checks establish local consistency at creation time. A hash of declared settings cannot establish that a notebook used them. No external artifacts, metrics, dependency installations or hardware are independently verified. Even complete metadata cannot guarantee identical training or prove reproduction. Snapshots are immutable through the API, without protection against direct SQLite edits. Creation is synchronous and depends on the installed inspector and split algorithm.
+
 ### Download an experiment bundle
 
 After importing a result and marking the experiment **completed**, expand its entry on the project page and select **Download Experiment Bundle**. The two actions remain independent. For an existing completed record without a result, import the result first.
