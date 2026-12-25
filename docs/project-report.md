@@ -1,4 +1,6 @@
 # ResearchForge
+
+See the [live test report](live-test-report.md) for the later production checks on Vercel and the manual testing questions.
 ## A record of how an ML result was produced
 
 An engineering project report for students, researchers and reviewers.

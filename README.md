@@ -4,6 +4,8 @@ ResearchForge keeps papers, dataset versions, split assignments and experiment e
 
 Read the [project report](docs/project-report.md) or [download the PDF](output/pdf/ResearchForge-Project-Report.pdf) for the problem statement, architecture, evaluation and RoadGuard case study.
 
+See the [live test report and manual testing questions](docs/live-test-report.md) for verified workflows, expected citations and checks you can repeat.
+
 ## Start the existing Windows installation
 
 From the repository root, with the Python and web dependencies installed, run
