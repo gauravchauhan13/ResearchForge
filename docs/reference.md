@@ -4,7 +4,11 @@ See the [release guide](../README.md) for Docker deployment and the demo. Run lo
 
 ## Accounts and project access
 
-From the repository root, create a local account before signing in. The password prompt is hidden.
+Choose **Sign up** on the sign-in page. Usernames are case-insensitive and accept 1-64 ASCII letters, digits, dots, underscores or dashes. Confirm a 12-256 character password. A successful registration starts a session and opens a private workspace.
+
+The browser posts only username and password as JSON to `/api/auth/signup` (FastAPI `POST /auth/signup`). Success returns 201 with a username and session cookie. Duplicate names return 409, invalid credentials 422, untrusted browser origins 403 and requests over 4096 bytes 413. No web registration can claim legacy projects. Restrict public access and rate-limit sign-up at the proxy if needed.
+
+Administrators can also create accounts from the repository root. The password prompt is hidden.
 For an existing single-owner registry, run the following once as the administrator after backing up the database.
 The flag assigns **all unowned projects** to this account. Omit it on shared databases unless that is intended.
 
@@ -13,7 +17,7 @@ The flag assigns **all unowned projects** to this account. Omit it on shared dat
 ~~~
 
 For each additional account run `python -m apps.api.auth username` in the activated environment.
-Use a password of 12-256 characters. No accounts are created by visiting the website.
+Use a password of 12-256 characters.
 Existing unassigned projects stay private. Every new project belongs to its creator.
 The API returns 401 for missing sessions and 404 for another account's project.
 

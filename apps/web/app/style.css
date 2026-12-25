@@ -119,3 +119,9 @@ small{text-transform:uppercase}
   .search-bar button{width:100%}
   .datasets th,.datasets td{padding:6px 3px;font-size:13px}
 }
+
+.field-help,.auth-switch{color:#47655e;font-size:14px;font-weight:400}
+.field-help{display:block;margin-top:3px}
+.auth-switch{text-align:center;margin:18px 0 0}
+.auth-switch button{display:inline;width:auto;margin:0;padding:4px;background:transparent;border:0;color:#145947;font-size:inherit;text-decoration:underline;text-underline-offset:3px}
+.auth-switch button:hover{color:#103c33;background:#edf3ed}

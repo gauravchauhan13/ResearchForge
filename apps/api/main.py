@@ -130,7 +130,7 @@ async def lifespan(app):
 def guard(request: Request, response: Response):
     auth.check_origin(request)
     response.headers["Cache-Control"] = "private, no-store"
-    if request.scope["endpoint"] is not login:
+    if request.scope["endpoint"] not in (login, signup):
         with artifacts.database_errors(), closing(connect()) as db:
             auth.authorize(db, request)
 
@@ -138,17 +138,46 @@ def guard(request: Request, response: Response):
 app = FastAPI(title="ResearchForge", lifespan=lifespan, dependencies=[Depends(guard)])
 
 
-@app.post("/auth/login")
-async def login(request: Request, response: Response):
+async def read_credentials(request: Request, *, registering=False):
     body = bytearray()
     async for chunk in request.stream():
         if len(body) + len(chunk) > 4096:
-            raise HTTPException(413, "Login request too large.")
+            raise HTTPException(413, "Account request too large.")
         body.extend(chunk)
     try:
-        credentials = auth.Credentials.model_validate_json(body)
+        return auth.Credentials.model_validate_json(body)
     except ValueError:
+        if registering:
+            raise HTTPException(422, "Use a username of 1-64 letters (A-Z or a-z), digits, dots, "
+                                     "dashes or underscores and a password of 12-256 characters.") from None
         raise HTTPException(401, "Invalid username or password.") from None
+
+
+def set_session_cookie(response: Response, token: str):
+    response.set_cookie(auth.COOKIE, token, max_age=auth.LIFETIME, httponly=True, samesite="strict",
+                        secure=os.getenv("RESEARCHFORGE_ORIGIN", "").startswith("https://") or os.getenv("VERCEL") == "1")
+
+
+@app.post("/auth/signup", status_code=201)
+async def signup(request: Request, response: Response):
+    credentials = await read_credentials(request, registering=True)
+
+    def register():
+        with closing(connect()) as db, db:
+            try:
+                account_id = auth.provision(db, credentials)
+            except db_mod.INTEGRITY_ERRORS:
+                raise HTTPException(409, "Username unavailable. Choose another or sign in.") from None
+            return auth.create_session(db, account_id)
+
+    token = await run_in_threadpool(register)
+    set_session_cookie(response, token)
+    return {"username": credentials.username}
+
+
+@app.post("/auth/login")
+async def login(request: Request, response: Response):
+    credentials = await read_credentials(request)
 
     def authenticate():
         with closing(connect()) as db, db:
@@ -157,8 +186,7 @@ async def login(request: Request, response: Response):
     token = await run_in_threadpool(authenticate)
     if not token:
         raise HTTPException(401, "Invalid credentials or temporarily locked. Retry in a minute.")
-    response.set_cookie(auth.COOKIE, token, max_age=auth.LIFETIME, httponly=True, samesite="strict",
-                        secure=os.getenv("RESEARCHFORGE_ORIGIN", "").startswith("https://") or os.getenv("VERCEL") == "1")
+    set_session_cookie(response, token)
     return {"username": credentials.username}
 
 

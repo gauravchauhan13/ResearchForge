@@ -72,9 +72,14 @@ def sign_in(db, credentials):
                        (now + 60, row["id"]))
         return None
     db.execute("UPDATE accounts SET failures=0,retry_after=0 WHERE id=?", (row["id"],))
+    return create_session(db, row["id"])
+
+
+def create_session(db, account_id):
+    now = int(time.time())
     db.execute("DELETE FROM sessions WHERE expires<=?", (now,))
     token = secrets.token_urlsafe(32)
-    db.execute("INSERT INTO sessions VALUES (?,?,?)", (digest(token), row["id"], now + LIFETIME))
+    db.execute("INSERT INTO sessions VALUES (?,?,?)", (digest(token), account_id, now + LIFETIME))
     return token
 
 

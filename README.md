@@ -2,17 +2,20 @@
 
 ResearchForge keeps papers, dataset versions, split assignments and experiment evidence in a private workspace per account. Export a specification and split to any training environment, then import the reported result manually.
 
+Read the [project report](docs/project-report.md) or [download the PDF](output/pdf/ResearchForge-Project-Report.pdf) for the problem statement, architecture, evaluation and RoadGuard case study.
+
 ## Start with Docker
 
 Use Docker Compose v2 with Linux containers. From the repository root on a fresh installation, run
 
 ~~~sh
 docker compose up -d --build --wait
-docker compose exec api python -m apps.api.auth owner
 docker compose ps
 ~~~
 
-Enter a unique 12–256 character password twice. Open [localhost:3000](http://localhost:3000) and sign in as `owner`. Repeat the account command with another username to create another workspace. Accounts have no access to each other's projects. Sessions expire after 12 hours.
+Open [localhost:3000](http://localhost:3000), choose **Sign up**, enter a username and confirm a 12-256 character password. **Create account** signs you in to an empty workspace. Returning users choose **Sign in**. Sessions expire after 12 hours.
+
+Registration is open to everyone who can reach the app. Limit access at the proxy for a private installation and rate-limit account requests. New accounts cannot claim existing projects. Administrators can still provision a user with `docker compose exec api python -m apps.api.auth owner`.
 
 **Existing registry?** The new `registry` volume starts empty. It does not automatically import a host database. Back up first and follow the migration notes below **before first startup**.
 
