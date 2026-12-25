@@ -4,6 +4,26 @@ ResearchForge keeps papers, dataset versions, split assignments and experiment e
 
 Read the [project report](docs/project-report.md) or [download the PDF](output/pdf/ResearchForge-Project-Report.pdf) for the problem statement, architecture, evaluation and RoadGuard case study.
 
+## Start the existing Windows installation
+
+From the repository root, with the Python and web dependencies installed, run
+
+~~~powershell
+.\.venv\Scripts\python.exe start.py
+~~~
+
+Open http://127.0.0.1:3000 and sign in. Ctrl+C stops both services. The launcher builds the web app if needed and starts FastAPI before Next.js. Research MCP runs inside the API. The local default is the existing researchforge.db in the repository root. An explicit process DATABASE_URL or POSTGRES_URL selects a different database. The launcher never imports the deployment's .env.local.
+
+For Gemini, put the following settings in the ignored root `.env` and fill in the key from [Google AI Studio](https://aistudio.google.com/apikey). Restart after changes. Process environment settings take precedence.
+
+~~~dotenv
+RESEARCH_LLM_URL=https://generativelanguage.googleapis.com/v1beta/openai/chat/completions
+RESEARCH_LLM_MODEL=gemini-3.1-flash-lite
+RESEARCH_LLM_KEY=
+~~~
+
+Only submit documents approved for the provider. Questions, project constraints and excerpts may be sent to Gemini. Check your API project's quota. For hosted deployments set these three variables in the backend environment and redeploy. Local changes do not update hosted services. Retry previously failed requests to create fresh records.
+
 ## Start with Docker
 
 Use Docker Compose v2 with Linux containers. From the repository root on a fresh installation, run
@@ -26,7 +46,7 @@ flowchart LR
     B[Browser] --> W[Next.js]
     W -->|same-origin /api| A[FastAPI sessions and project ownership]
     A --> D[(SQLite on /data)]
-    A -->|stdio| M[Research MCP]
+    A -->|in process| M[Research MCP]
     M -->|read only| D
     A -->|optional excerpts and prompts| L[Configured model provider]
     B -->|split and specification| E[External execution]

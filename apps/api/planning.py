@@ -1,13 +1,12 @@
 """One research pass, one proposal, and at most one correction."""
 
 import asyncio
-import os
 from typing import Annotated, Literal
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
-from .answers import request_structured, retrieve
+from .answers import provider_settings, request_structured, retrieve
 from .research import WORD
 
 
@@ -82,17 +81,17 @@ def critique(plan, request, pages):
 def create_run(database, project):
     request = {key: project[key] for key in ("goal", "target_device", "max_latency_ms", "max_model_size_mb")}
     run = Run(request=request, status="unconfigured")
-    if not os.getenv("RESEARCH_LLM_URL") or not os.getenv("RESEARCH_LLM_MODEL"):
-        run.trace.append("Setup stopped. Configure RESEARCH_LLM_URL and RESEARCH_LLM_MODEL.")
+    if not provider_settings():
+        run.trace.append("Setup stopped. Check the API provider URL, model and required key.")
         return run
 
     query = " ".join(WORD.findall(request["goal"]))[:200].strip()
     try:
         pages = asyncio.run(retrieve(database, project["id"], query)) if query else []
     except Exception:
-        # Subprocess and MCP errors can arrive as nested exception groups.
+        # MCP session and tool errors can arrive as nested exception groups.
         run.status = "retrieval_error"
-        run.trace.append("Research failed. Check the local MCP server.")
+        run.trace.append("Research failed. Check database connectivity and retry.")
         return run
     run.evidence = [{key: page[key] for key in ("document_id", "filename", "page_number", "source_label")}
                     for page in pages]

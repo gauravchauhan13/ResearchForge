@@ -3,15 +3,12 @@
 import asyncio
 import json
 import os
-from pathlib import Path
-import sys
 
 import httpx
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
+from mcp.shared.memory import create_connected_server_and_client_session
 from pydantic import BaseModel, ConfigDict, Field
 
-from .db import is_postgres_target
+from apps.research_mcp.server import create_server
 
 
 INSTRUCTIONS = """Answer the question by selecting up to three short verbatim passages.
@@ -36,24 +33,9 @@ class Response(BaseModel):
 
 
 async def retrieve(database, project_id, question):
-    repo_root = Path(__file__).resolve().parents[2]
-    if is_postgres_target(str(database)):
-        params = StdioServerParameters(
-            command=sys.executable, args=["-m", "apps.research_mcp.server"], cwd=repo_root,
-            env={"PYTHONPATH": str(repo_root), "DATABASE_URL": str(database)},
-        )
-    else:
-        path = Path(database).resolve()
-        if path.name != "researchforge.db":
-            raise ValueError("The MCP server requires researchforge.db")
-        params = StdioServerParameters(
-            command=sys.executable, args=["-m", "apps.research_mcp.server"], cwd=path.parent,
-            env={"PYTHONPATH": str(repo_root)},
-        )
+    # A real MCP session without a subprocess, working-directory or PATH dependency.
     pages = []
-    async with asyncio.timeout(12), stdio_client(params) as streams, ClientSession(*streams) as client:
-        await client.initialize()
-
+    async with asyncio.timeout(25), create_connected_server_and_client_session(create_server(database)) as client:
         async def call(tool, **arguments):
             result = await client.call_tool(tool, {"project_id": project_id, **arguments})
             if result.isError or not result.structuredContent:
@@ -72,18 +54,33 @@ async def retrieve(database, project_id, question):
     return pages
 
 
-def request_structured(instructions, payload, response_type):
+GEMINI_HOST = "https://generativelanguage.googleapis.com/"
+
+
+def provider_settings():
     endpoint = os.getenv("RESEARCH_LLM_URL")
     model = os.getenv("RESEARCH_LLM_MODEL")
-    if not endpoint or not model:
-        return None
     key = os.getenv("RESEARCH_LLM_KEY")
+    if not endpoint or not model or (endpoint.startswith(GEMINI_HOST) and not key):
+        return None
+    return endpoint, model, key
+
+
+def request_structured(instructions, payload, response_type):
+    settings = provider_settings()
+    if not settings:
+        return None
+    endpoint, model, key = settings
+    body = {"model": model, "messages": [
+        {"role": "system", "content": instructions},
+        {"role": "user", "content": json.dumps(payload)},
+    ]}
+    if endpoint.startswith(GEMINI_HOST):
+        # Keep Gemini from adding Markdown fences around the required JSON object.
+        body["response_format"] = {"type": "json_object"}
     response = httpx.post(
-        endpoint, timeout=15, headers={"Authorization": f"Bearer {key}"} if key else {},
-        json={"model": model, "messages": [
-            {"role": "system", "content": instructions},
-            {"role": "user", "content": json.dumps(payload)},
-        ]},
+        endpoint, timeout=25, headers={"Authorization": f"Bearer {key}"} if key else {},
+        json=body,
     )
     response.raise_for_status()
     return response_type.model_validate_json(response.json()["choices"][0]["message"]["content"])
@@ -99,8 +96,8 @@ def answer_question(database, project_id, question):
     try:
         pages = asyncio.run(retrieve(database, project_id, question))
     except Exception:
-        # The MCP SDK can wrap subprocess and tool errors in an ExceptionGroup.
-        return "retrieval_error", "Could not retrieve the project pages. Check the Research MCP server.", []
+        # The MCP SDK can wrap session and tool errors in an ExceptionGroup.
+        return "retrieval_error", "Could not read project pages. Check database connectivity and retry.", []
     if not pages:
         return insufficient
     try:
@@ -108,7 +105,7 @@ def answer_question(database, project_id, question):
     except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError, KeyError, IndexError):
         return "provider_error", "The answer provider failed or returned an invalid response. Try again.", []
     if response is None:
-        return "provider_error", "Set RESEARCH_LLM_URL and RESEARCH_LLM_MODEL on the API server.", []
+        return "provider_error", "Check RESEARCH_LLM_URL, RESEARCH_LLM_MODEL and the provider key on the API server.", []
     if not response.citations:
         return insufficient
 

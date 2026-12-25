@@ -77,3 +77,35 @@ def test_research_stdio(tmp_path, monkeypatch):
 
     asyncio.run(check())
     assert database.read_bytes() == before
+
+
+def test_embedded_mcp_uses_authenticated_api_registry(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    # The API and MCP must share the same target even outside the default directory.
+    database = tmp_path / "isolated.sqlite"
+    monkeypatch.setattr(main, "DATABASE", database)
+    monkeypatch.setenv("DATABASE_URL", str(tmp_path / "wrong.sqlite"))
+    for name in ("RESEARCH_LLM_URL", "RESEARCH_LLM_MODEL", "RESEARCH_LLM_KEY"):
+        monkeypatch.delenv(name, raising=False)
+
+    with TestClient(main.app) as client:
+        credentials = {"username": "reader", "password": "synthetic test password"}
+        client.post("/auth/signup", json=credentials).raise_for_status()
+        project = {"name": "Paper", "goal": "Latency", "target_device": "CPU"}
+        pid = client.post("/projects", json=project).raise_for_status().json()["id"]
+        base = f"/projects/{pid}"
+        client.post(base + "/documents", files={
+            "file": ("study.pdf", make_pdf("", "Latency is 42 ms."), "application/pdf")
+        }).raise_for_status()
+        url = base + "/research/answers"
+        result = client.post(url, json={"question": "latency"}).raise_for_status().json()
+        assert result["status"] == "provider_error" and "RESEARCH_LLM_URL" in result["answer"]
+        missing = client.post(url, json={"question": "battery"}).raise_for_status().json()
+        assert missing["status"] == "insufficient_evidence"
+        client.post("/auth/logout").raise_for_status()
+        assert client.post(url, json={"question": "latency"}).status_code == 401
+        client.post("/auth/signup", json=dict(credentials, username="other")).raise_for_status()
+        assert client.post(url, json={"question": "latency"}).status_code == 404
+        assert client.post(base + "/research/plans").status_code == 404
+    assert not (tmp_path / "wrong.sqlite").exists()

@@ -466,7 +466,7 @@ Remove-Item Env:RESEARCH_LLM_KEY -ErrorAction SilentlyContinue
 
 The URL is the full POST endpoint. For a provider requiring Bearer authentication, set `RESEARCH_LLM_KEY` in the API process environment instead of clearing it. Keep keys out of the frontend and source control. No provider is selected by default. A remote endpoint receives the question and up to three 3,000-character windows of extracted PDF text. Choose a trusted endpoint appropriate for your documents. Search and upload work without an LLM.
 
-Start Next.js as described below, open a project, upload a text PDF and enter a question under **Ask your PDFs**. The API accepts up to 200 characters. Each question starts a local stdio MCP session, calls `search_project_pages` and reads up to three matches with `get_document_page`. No separate MCP process needs to be started.
+Start Next.js as described below, open a project, upload a text PDF and enter a question under **Ask your PDFs**. The API accepts up to 200 characters. Each question opens an in-process MCP SDK session bound to the API database, calls `search_project_pages` and reads up to three matches with `get_document_page`. No separate MCP process needs to be started.
 
 The API sends system instructions separately from the JSON containing the question and untrusted page text. The model has no tools and cannot choose the project, run commands, change the provider or request additional pages. It must return JSON in `choices[0].message.content` such as `{"citations":[{"source":1,"quote":"Latency is 42 ms."}]}`, or `{"citations":[]}` for insufficient evidence.
 
@@ -599,7 +599,7 @@ Set-Location E:\ResearchForge
 .\.venv\Scripts\python.exe -m apps.research_mcp.server
 ```
 
-The process waits for MCP messages on standard input and writes protocol responses to standard output. It opens `researchforge.db` in the working directory in read-only mode. It does not start a network listener. Use Ctrl+C to stop a manually started process.
+The process waits for MCP messages on standard input and writes protocol responses to standard output. It uses DATABASE_URL or POSTGRES_URL if set, otherwise `researchforge.db` in the working directory, in read-only mode. It does not start a network listener. Use Ctrl+C to stop a manually started process.
 
 | Tool | Arguments | Structured result |
 | --- | --- | --- |

@@ -137,8 +137,8 @@ class PgConnection:
             raise RuntimeError("psycopg is required for PostgreSQL connections")
         self._conn = psycopg.connect(dsn)
         if readonly:
-            self._conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
-            self._conn.commit()
+            # Set read-only on each transaction, even behind a transaction pooler.
+            self._conn.read_only = True
 
     def _begin_if_idle(self):
         if self._conn.info.transaction_status == pq.TransactionStatus.IDLE:
